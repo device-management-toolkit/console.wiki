@@ -2,7 +2,7 @@ Date: 02/13/2024
 
 ## Status: Declined 
 
-After much discussion, we have decided in favor of leveraging our existing UI and will build a new back-end to support the specific needs of direct connect capabilities in an enterprise environment.
+After much discussion, we have decided in favor of leveraging our existing UI and will build a new go-based back-end to support the specific needs of direct connect capabilities in an enterprise environment. 
 
 ## Business Implications
 Minimal. The decision aligns with the current team's expertise and technological ecosystem, ensuring rapid development and ease of maintenance. Additionally, it addresses a critical need in the enterprise environment due to the discontinuation of MeshCommander, providing a valuable tool for managing AMT devices.
