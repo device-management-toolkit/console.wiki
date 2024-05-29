@@ -3,4 +3,5 @@ Console Wiki
 
 ADRs
 ---
-- [[AMT Console Technology Stack ADR]]
+- [[AMT Console Technology Stack]]
+- [[Console Data Storage]]
