@@ -42,14 +42,13 @@ This process involves **two systems**:
 sudo apt update && sudo apt install -y sbsigntool openssl wget
 ```
 
----
 
 ### 2. Generate Signing Key and Certificate
 
 Create a 2048-bit RSA key pair and a 1-year self-signed certificate:
 
 ```bash
-openssl req -new -x509 -newkey rsa:2048   -keyout netboot.key   -out netboot.crt   -days 365   -nodes   -subj "/CN=OEM PBA Netboot/"
+openssl req -new -x509 -newkey rsa:2048 -keyout netboot.key -out netboot.crt -days 365 -nodes -subj "/CN=OEM PBA Netboot/"
 ```
 
 Export the certificate in DER format for BIOS import:
@@ -59,9 +58,9 @@ openssl x509 -outform DER -in netboot.crt -out netboot.cer
 ```
 
 You’ll now have three files:
-- `netboot.key` — Private key (keep secure)
-- `netboot.crt` — Public certificate (PEM format)
-- `netboot.cer` — Public certificate (DER format, for BIOS import)
+- `netboot.key` —> Private key (keep secure)
+- `netboot.crt` —> Public certificate (PEM format)
+- `netboot.cer` —> Public certificate (DER format, for BIOS import)
 
 
 ### 3. Download and Sign the EFI Binary
@@ -75,7 +74,7 @@ wget https://github.com/netbootxyz/netboot.xyz/releases/download/2.0.88/netboot.
 Sign it with your generated certificate:
 
 ```bash
-sbsign --key netboot.key --cert netboot.crt   --output OemPba.efi   netboot.xyz-snp.efi
+sbsign --key netboot.key --cert netboot.crt --output OemPba.efi netboot.xyz-snp.efi
 ```
 
 Verify the signature:
