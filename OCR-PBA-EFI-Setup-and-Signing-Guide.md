@@ -116,13 +116,11 @@ Verify that:
 If the EFI doesn’t appear in the OCR dropdown later, ensure a **boot option** exists in BIOS that points to it.
 
 
-### 5. Add the Certificate to Secure Boot (Optional but Recommended)
-
-Only needed if the EFI is self-signed (not by a trusted CA).
+### 5. Add the Certificate to Secure Boot. Only needed if the EFI is self-signed (not by a trusted CA).
 
 1. Reboot into BIOS Setup.  
-2. Navigate to **Secure Boot → Key Management → Authorized Signatures (db)**.  
-3. Add/Enroll `netboot.cer` from the ESP (`S:\netboot.cer`).  
+2. Navigate to **Secure Boot → Key Management → Authorized Signatures (db)**.
+3. Add/Enroll `netboot.cer` from the ESP (`S:\netboot.cer`).
 4. Save and exit BIOS.
 
 > This ensures your EFI (`OemPba.efi`) is allowed to run under Secure Boot.
