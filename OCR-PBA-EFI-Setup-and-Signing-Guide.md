@@ -4,7 +4,6 @@ Intel® One-Click Recovery (OCR) supports launching a **local Pre-Boot Applicati
 
 This document explains how to **create, sign, and register** the EFI file so that it can be triggered via **Reset to PBA (OCR)** from the Console.
 
----
 
 ## ⚙️ Overview
 
@@ -15,7 +14,6 @@ This process involves **two systems**:
 | **Development / Signing Machine** | Used to create and sign the EFI binary (e.g., netboot.xyz). |
 | **AMT Device** | The managed system where the signed EFI is copied, registered, and later booted using OCR. |
 
----
 
 ## 🧰 Prerequisites
 
@@ -35,7 +33,6 @@ This process involves **two systems**:
 - Administrative privileges on Windows (to mount and copy EFI)
 - Console configured with TLS connection to the AMT device
 
----
 
 ## 🧱 Part 1: On the Development / Signing Machine
 
@@ -66,7 +63,6 @@ You’ll now have three files:
 - `netboot.crt` — Public certificate (PEM format)
 - `netboot.cer` — Public certificate (DER format, for BIOS import)
 
----
 
 ### 3. Download and Sign the EFI Binary
 
@@ -96,7 +92,6 @@ issuer: CN=OEM PBA Netboot
 
 ✅ At this point, you have a signed EFI (`OemPba.efi`) and its certificate (`netboot.cer`) ready to deploy to the AMT device.
 
----
 
 ## 💻 Part 2: On the AMT Device
 
@@ -121,7 +116,6 @@ Verify that:
 
 If the EFI doesn’t appear in the OCR dropdown later, ensure a **boot option** exists in BIOS that points to it.
 
----
 
 ### 5. Add the Certificate to Secure Boot (Optional but Recommended)
 
@@ -134,7 +128,6 @@ Only needed if the EFI is self-signed (not by a trusted CA).
 
 > This ensures your EFI (`OemPba.efi`) is allowed to run under Secure Boot.
 
----
 
 ### 6. Test Reset to Local PBA
 
@@ -145,7 +138,6 @@ Only needed if the EFI is self-signed (not by a trusted CA).
 
 **The device should reboot and load your signed EFI (for example, the **netboot.xyz** interface).**
 
----
 
 ### 7. Cleanup (Optional)
 
