@@ -20,7 +20,7 @@ This process involves **two systems**:
 
 ### On the Development / Signing Machine
 
-- Linux or WSL environment (Ubuntu recommended)
+- Linux or WSL environment
 - Internet access to download EFI binaries (e.g., `netboot.xyz`)
 - Installed tools:
   - `openssl`
