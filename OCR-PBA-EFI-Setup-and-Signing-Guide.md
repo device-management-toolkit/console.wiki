@@ -128,7 +128,7 @@ Only needed if the EFI is self-signed (not by a trusted CA).
 > This ensures your EFI (`OemPba.efi`) is allowed to run under Secure Boot.
 
 
-### 6. Test Reset to Local PBA
+## Part 3: Test `Reset to Local PBA`
 
 2. In the **Console**, open a **KVM** session to the device.  
 3. Click the **⋯ (three-dot)** menu → **Reset to PBA (OCR)**.  
@@ -137,14 +137,4 @@ Only needed if the EFI is self-signed (not by a trusted CA).
 
 **The device should reboot and load your signed EFI (for example, the **netboot.xyz** interface).**
 
-
-### 7. Cleanup (Optional)
-
-To remove the EFI and certificate from the ESP:
-
-```bat
-mountvol S: /S
-del S:\OemPba.efi
-del S:\netboot.cer
-```
 
