@@ -1,6 +1,7 @@
-# 🧩 OCR PBA EFI Setup and Signing Guide
+# 🧩 Introduction
 
-Intel® One-Click Recovery (OCR) supports launching a **local Pre-Boot Application (PBA)** — typically a signed EFI binary stored on the device’s EFI System Partition (ESP).  
+Intel® One-Click Recovery (OCR) supports launching a **local Pre-Boot Application (PBA)** — typically a signed EFI binary stored on the device’s EFI System Partition (ESP).
+
 This document explains how to **create, sign, and register** the EFI file so that it can be triggered via **Reset to PBA (OCR)** from the Console.
 
 ---
