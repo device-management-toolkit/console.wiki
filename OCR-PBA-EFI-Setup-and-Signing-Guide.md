@@ -108,13 +108,12 @@ Verify that:
 - `S:\OemPba.efi` exists
 - `S:\netboot.cer` exists (optional, for Secure Boot DB import)
 
-> ⚠️ The EFI **path and filename must match** what your BIOS exposes to AMT.  
-> Common examples:
-> - `\OemPba.efi` (root)
-> - `\EFI\OEM\OemPba.efi` (OEM folder)
+```
+mountvol S: /S
+dir S:\
+```
 
-If the EFI doesn’t appear in the OCR dropdown later, ensure a **boot option** exists in BIOS that points to it.
-
+> ⚠️ The EFI **path and filename must match** what your BIOS exposes to AMT (on NUC14/15 /OemPba.efi).  
 
 ### 5. Add the Certificate to Secure Boot. Only needed if the EFI is self-signed (not by a trusted CA).
 
