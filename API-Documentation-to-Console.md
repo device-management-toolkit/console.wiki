@@ -32,7 +32,7 @@ internal/
             └── ...
 ```
 
-### 2. Define a DTO
+### 2. Define a DTO (Data Transfer Object)
 
 Use Go structs to define your API's request and response formats. These DTOs form the basis of your API documentation and ensure type-safe data handling.
 
