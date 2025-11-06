@@ -1,4 +1,159 @@
-## Project structure
+## Introduction
+
+
+
+## Module Organization 
+
+The following block diagram illustrates the major components and their relationships in the  DMT Console.
+
+```mermaid
+flowchart TD
+    A[cmd/app main.go] --> B[config]
+    A --> C[internal/app]
+    A --> internal_controller[internal/app]
+
+        subgraph internal_controller[internal]
+            direction TB
+            H[internal/controller/http]
+            I[internal/controller/openapi]
+            J[internal/controller/ws]
+        end
+    internal_controller --> E[internal/usecase]
+
+    F --> L[internal/entity/dto]
+    E --> F[internal/entity]
+    E --> G[pkg/db]
+    F --> M[internal/entity/github]
+    G --> N[pkg/consoleerrors]
+    G --> O[pkg/logger]
+    G --> P[pkg/httpserver]
+    C --> K[internal/app/migrations]
+
+    classDef main fill:#fffbe6,stroke:#333,stroke-width:2px
+    classDef config fill:#e6f7ff,stroke:#333,stroke-width:1px
+    classDef controller fill:#f0e6ff,stroke:#333,stroke-width:1px
+    classDef usecase fill:#ffe6f7,stroke:#333,stroke-width:1px
+    classDef entity fill:#f7ffe6,stroke:#333,stroke-width:1px
+    classDef pkg fill:#e6e6ff,stroke:#333,stroke-width:1px
+    classDef test fill:#fff0e6,stroke:#333,stroke-width:1px
+    classDef mocks fill:#e6f7e6,stroke:#333,stroke-width:1px
+    class A main
+    class B config
+    class C,K app
+    class D,H,I,J controller
+    class E usecase
+    class F,L,M entity
+    class G,N,O,P pkg
+
+```
+
+### Components
+
+- ***cmd/app main.go***: Application entry point - initializes and starts the server
+- ***config***: Configuration management - handles environment variables and settings
+- ***internal/app***: Application layer - orchestrates startup and shutdown processes
+- ***internal/app/migrations***: Database migration scripts and management
+- ***internal/controller***: Presentation layer - handles incoming requests and responses
+- ***internal/controller/http***: HTTP request handlers and routing
+- ***internal/controller/openapi***: OpenAPI specification and documentation endpoints
+- ***internal/controller/ws***: WebSocket connection handlers for real-time communication
+- ***internal/usecase***: Business logic layer - implements application use cases
+- ***internal/entity***: Domain entities and business objects
+- ***internal/entity/dto***: Data Transfer Objects for API communication
+- ***internal/entity/github***: GitHub-specific domain models and types
+- ***pkg/db***: Database connection and query utilities
+- ***pkg/consoleerrors***: Custom error types and error handling utilities
+- ***pkg/logger***: Logging configuration and utilities
+- ***pkg/httpserver***: HTTP server setup and middleware
+- ***internal/mocks***: Mock implementations for interfaces and components, used in unit and integration tests to simulate dependencies and isolate logic under test
+- ***integration-test***: End-to-end testing suite
+- ***tmp***: Temporary files and build artifacts
+
+## Database, Secrets, Authentication Flow
+
+The diagram below details how configuration, secrets, authentication, and network endpoints interact in the Console application.
+
+```mermaid
+flowchart TD
+    classDef netio stroke:#0074D9,stroke-width:3px
+    classDef noteedge stroke:#666,stroke-width:2px,stroke-dasharray:5 5
+    
+    subgraph ConfigSources[Configuration Sources]
+        ENV[.env / Environment Variables]
+        YAML[config.yml]
+    end
+    
+    subgraph SecretsSources[Secrets Sources]
+        ENVKEY[APP_ENCRYPTION_KEY env]
+        KEYRING[System Keyring D-Bus]
+    end
+    
+    DECIDE[Choose Key Source]
+    
+    subgraph TLSAuth[HTTPS Authentication]
+        TLSCFG[TLS Config]
+        CERTS[Certificates / Keys]
+        JWT[JWT/Auth authentication]
+    end
+    
+    subgraph HTTPRoutes[HTTP/HTTPS Routing]
+        HTTP[HTTP Route]
+        HTTPS[HTTPS Route]
+        CTRL[Controller internal/controller/http]
+        WSMAN[WSMAN internal/controller/ws]
+    end
+    
+    EXT_HTTP[External HTTP/HTTPS Endpoint curl/web UI/frontend]
+    EXT_WSMAN[External WSMAN Endpoint device only]
+    APP[cmd/app/main.go]
+    CFG[config.NewConfig]
+    DBMGR[pkg/db]
+    SEC[security.Storage]
+    SQLITE[SQLite DB]
+    
+    note1[APP reads DB path from config/env, passes to DB manager]
+    note2[APP reads encryption key from env or keyring via security.Storage mutually exclusive]
+    note3[DB manager handles migrations, errors, logging]
+    note4[security.Storage abstracts secrets backend env or keyring]
+    note5[TLS config and certs loaded from config/env, used for HTTPS authentication]
+    note6[External clients interact via HTTP/HTTPS/WSMAN endpoints; HTTP/HTTPS routes handled by controller, HTTPS uses TLS config/certs; WSMAN handles device management via WS protocols]
+    
+    ENV --> CFG
+    YAML --> CFG
+    CFG --> APP
+    APP --> DBMGR
+    DBMGR --> SQLITE
+    DECIDE --> ENVKEY
+    DECIDE --> KEYRING
+    ENVKEY --> SEC
+    KEYRING --> SEC
+    SEC --> APP
+    CFG --> TLSCFG
+    TLSCFG --> CERTS
+    TLSCFG --> JWT
+    JWT --> CTRL
+    TLSCFG --> APP
+    APP --> HTTP
+    APP --> HTTPS
+    EXT_HTTP <--> CTRL
+    EXT_WSMAN <--> WSMAN
+    HTTP --> CTRL
+    HTTPS --> CTRL
+    CTRL --> WSMAN
+    TLSCFG --> HTTPS
+        APP -..- note1
+        SEC -..- note2
+        DBMGR -..- note3
+        SEC -..- note4
+        TLSCFG -..- note5
+        CTRL -..- note6
+    
+    class EXT_HTTP,EXT_WSMAN,HTTP,HTTPS,WSMAN netio
+    class note1,note2,note3,note4,note5,note6 noteedge
+```
+
+
+## Components explanations
 
 ### `cmd/app/main.go`
 
@@ -182,11 +337,16 @@ For example, you need to access the database from HTTP (controller).
 Both HTTP and database are in the outer layer, which means they know nothing about each other.
 The communication between them is carried out through `usecase` (business logic):
 
-```
-    HTTP > usecase
-           usecase > repository (Postgres)
-           usecase < repository (Postgres)
-    HTTP < usecase
+```mermaid
+sequenceDiagram
+    participant HTTP
+    participant UseCase
+    participant Repository as Repository (Postgres)
+    
+    HTTP->>UseCase: request
+    UseCase->>Repository: query
+    Repository-->>UseCase: data
+    UseCase-->>HTTP: response
 ```
 
 The symbols > and < show the intersection of layer boundaries through Interfaces.
@@ -196,17 +356,24 @@ The same is shown in the picture:
 
 Or more complex business logic:
 
-```
-    HTTP > usecase
-           usecase > repository
-           usecase < repository
-           usecase > webapi
-           usecase < webapi
-           usecase > RPC
-           usecase < RPC
-           usecase > repository
-           usecase < repository
-    HTTP < usecase
+```mermaid
+sequenceDiagram
+    participant HTTP
+    participant UseCase
+    participant Repository
+    participant WebAPI
+    participant RPC
+    
+    HTTP->>UseCase: request
+    UseCase->>Repository: query
+    Repository-->>UseCase: data
+    UseCase->>WebAPI: call
+    WebAPI-->>UseCase: response
+    UseCase->>RPC: call
+    RPC-->>UseCase: response
+    UseCase->>Repository: store
+    Repository-->>UseCase: confirmation
+    UseCase-->>HTTP: final response
 ```
 
 ### Layers
@@ -254,6 +421,14 @@ In addition to Clean architecture, _Onion architecture_ and _Hexagonal_ (_Ports 
 Both are based on the principle of Dependency Inversion.
 _Ports and adapters_ are very close to _Clean Architecture_, the differences are mainly in terminology.
 
+
+---
+
+## Architecture Flow
+- Solid arrows show the main flow of control and dependencies
+- Dotted arrows indicate supporting/testing modules
+- Colors group related components by architectural layer
+- Network I/O and authentication flows are shown in the detailed diagram above
 ## Useful links
 
 - [The Clean Architecture article](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html)
