@@ -204,10 +204,10 @@ DAP server listening at: 127.0.0.1:53453
 **View JSON Specification:**
 ```sh
 # View in browser
-http://localhost:8181/openapi.json
+http://localhost:8181/api/openapi.json
 
 # Or download with curl
-curl http://localhost:8181/openapi.json -o openapi.json
+curl http://localhost:8181/api/openapi.json -o openapi.json
 ```
 
 ## Need More Help?
