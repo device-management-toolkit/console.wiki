@@ -142,17 +142,8 @@ func (f *FuegoAdapter) RegisterDeviceManagementRoutes() {
 }
 
 // Handler function - calls your use case
-func (f *FuegoAdapter) getPowerState(c fuego.ContextNoBody) (dto.PowerState, error) {
-    // Extract path parameter
-    guid := c.PathParam("guid")
-    
-    // Call the use case to get actual data
-    response, err := f.devices.GetPowerState(c.Context(), guid)
-    if err != nil {
-        return dto.PowerState{}, err
-    }
-    
-    return response, nil
+func (f *FuegoAdapter) getPowerState(_ fuego.ContextNoBody) (dto.PowerState, error) {
+	return dto.PowerState{}, nil
 }
 ```
 **Adding a New Feature Area?**:
