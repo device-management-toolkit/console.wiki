@@ -1,1 +1,1 @@
-Welcome to the console wiki!
+Welcome to the Console wiki!
