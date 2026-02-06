@@ -1,53 +1,50 @@
 # ADR: Redfish Integration and Release Strategy
 
-## Status : Proposed
+## Status: Proposed
 
 ## Context
 
-Redfish functionality is currently developed in a forked repository and is planned to be shared with  customers for evaluation. Current Characteristics:
+Redfish functionality is currently developed in a forked repository and is planned to be shared with customers for evaluation. Current state:
 
 - Implementation represents a basic feature set of inventory and power management.
-- Functionality is exposed via a redfish REST API.
+- Functionality is exposed via Redfish REST API aligning with DMTF 2025.Q3 release.
 - Redfish is not integrated into the Console UI.
-- Validation is performed via `curl`-based API interaction or `DMTF redfish` tool.
+- Validation is performed via `curl`-based API interaction or `DMTF Redfish` tool.
 - General Availability (GA) commitment depends on structured customer evaluation feedback.
 - Executive guidance recommends isolating Redfish changes until evaluation is complete, while positioning Redfish as part of the official Console roadmap.
 
-The integration strategy must balance:
+Goals:
 
 - Executive roadmap signaling
 - Architectural flexibility during evaluation
 - Traceability between Console and Redfish validation states
 - Long-term maintainability
-- Controlled lifecycle governance
 
 ## Decision
 
-Redfish prototype functionality will be merged into a dedicated upstream branch: **redfish-eval**
+Decision:
 
-The `main` branch will remain the GA production line of the Console.
-
-The forked repository will be retired after migration into the upstream evaluation branch.
-
-Redfish will not be merged into `main` until explicit graduation criteria are satisfied and formally approved.
+- Merge the forked prototype into a dedicated upstream branch: `redfish-eval`.
+- Keep `main` as the GA production line.
+- Retire the fork after migration.
+- Merge into `main` only after graduation criteria are satisfied and formally approved.
 
 ### Branching and Tagging Flow
 
 #### Branch Structure
 
-    ```ascii
-
-        main  ------------------------------------->  (GA Console Releases)
-        |                |                 |
-        |                |                 |
-        |                |                 |
-        +------ merge ----> redfish-eval ------------------> (Prototype Releases)
-                            ^          ^           ^
-                            |          |           |
-                    periodic sync    |      redfish changes
-                    from main        |
-                                console bug fixes
-    ```
+```ascii
+main  ------------------------------------->  (GA Console Releases)
+|                |                 |
+|                |                 |
+|                |                 |
++------ merge ----> redfish-eval ------------------> (Prototype Releases)
+                    ^          ^           ^
+                    |          |           |
+            periodic sync    |      redfish changes
+            from main        |
+                        console bug fixes
+```
 
 #### Flow Description
 
@@ -67,40 +64,44 @@ Redfish prototype releases must reflect:
 
 ### Tag Format
 
-    `v<console-version>-redfish.<phase>.<iteration>`
+`v<console-version>-redfish.<phase>.<iteration>`
 
 #### Versioning Rules
 
-1. Redfish Changes Only (Same Console Base) : Increment interation.
-2. Console Alignment Without Redfish Change : Update console version, keep iteration same. Examples:
-    - v1.19.1-redfish.beta.1 [prototype release based on Console v1.19.1, beta phase, first iteration]
-    - v1.19.1-redfish.beta.2  [prototype release based on Console v1.19.1, beta phase, second iteration with fixes or enhancements in redfish code]
-    - v1.20.1-redfish.beta.2 [prototype release based on Console v1.20.1, beta phase, second iteration with only sync from main and no redfish code changes]
-    - v1.20.1-redfish.beta.3 [prototype release based on Console v1.20.1, beta phase, third iteration with fixes or enhancements in redfish code]
-3. Transition to GA**,  Upon GA approval:
+1. Redfish-only changes (same Console base): increment `iteration`.
+2. Console sync only (no Redfish changes): update console version, keep `iteration`.
+
+    | Version | Description |
+    | --- | --- |
+    | v1.19.1-redfish.beta.1 | First beta prototype on Console v1.19.1. |
+    | v1.19.1-redfish.beta.2 | Second beta on Console v1.19.1 with Redfish fixes/enhancements. |
+    | v1.20.1-redfish.beta.2 | Console sync to v1.20.1 with no Redfish changes (iteration unchanged). |
+    | v1.20.1-redfish.beta.3 | Third beta on Console v1.20.1 with Redfish fixes/enhancements. |
+
+3. Transition to GA: upon approval:
     - `redfish-eval` is merged into `main`
     - Standard Console SemVer applies
     - No `redfish` suffix remains
 
 ### Redfish Prototype Release Artifacts
 
-Prototype releases will include Console Full binaries along with UI only:
+Prototype releases will include full Console binaries (UI + backend):
 
-    - Linux ARM64 Console (Full)
-    - Linux x64 Console (Full)
-    - macOS ARM64 Console (Full)
-    - Windows x64 Console (Full)
+- Linux ARM64 Console (Full)
+- Linux x64 Console (Full)
+- macOS ARM64 Console (Full)
+- Windows x64 Console (Full)
 
 Headless variant expansion remains scoped to GA releases under `main`.
 
 ### Synchronization Policy (main → redfish-eval)
 
-Synchronization from `main` into `redfish-eval` will be manual. ynchronization must occur when:
+Synchronization from `main` into `redfish-eval` will be manual. Synchronization must occur when:
 
-    1. Console features are required for Redfish evaluation.
-    2. Console bug fixes impact Redfish functionality.
-    3. A new Console GA release requires validation alignment.
-    4. At least monthly to prevent excessive divergence.
+- Console features are required for Redfish evaluation.
+- Console bug fixes impact Redfish functionality.
+- A new Console GA release requires validation alignment.
+- At least monthly to prevent excessive divergence.
 
 ### Graduation Criteria (GA Promotion Gate)
 
