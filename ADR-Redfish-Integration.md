@@ -24,7 +24,7 @@ Goals:
 
 Decision:
 
-- Merge the forked prototype into a dedicated upstream branch: `redfish-eval`.
+- Merge the forked content into a dedicated upstream branch: `redfish-preview`.
 - Keep `main` as the GA production line.
 - Retire the fork after migration.
 - Merge into `main` only after graduation criteria are satisfied and formally approved.
@@ -38,7 +38,7 @@ main  ------------------------------------->  (GA Console Releases)
 |                |                 |
 |                |                 |
 |                |                 |
-+------ merge ----> redfish-eval ------------------> (Prototype Releases)
++------ merge ----> redfish-preview ------------------> (Preview Releases)
                     ^          ^           ^
                     |          |           |
             periodic sync    |      redfish changes
@@ -49,17 +49,17 @@ main  ------------------------------------->  (GA Console Releases)
 #### Flow Description
 
 1. `main` produces GA Console releases.
-2. `redfish-eval` is manually synchronized from `main`.
-3. Redfish-specific prototype changes occur only in `redfish-eval`.
-4. Prototype releases are tagged from `redfish-eval`.
-5. Upon GA approval, `redfish-eval` is merged into `main`.
+2. `redfish-preview` is manually synchronized from `main`.
+3. Redfish-specific preview changes occur only in `redfish-preview`.
+4. Preview releases are tagged from `redfish-preview`.
+5. Upon GA approval, `redfish-preview` is merged into `main`.
 
 ### Release Versioning Strategy (SemVer-Aligned)
 
-Redfish prototype releases must reflect:
+Redfish preview releases must reflect:
 
 - The Console version against which validation was performed
-- Prototype maturity stage
+- Preview maturity stage
 - Incremental Redfish changes
 
 ### Tag Format
@@ -73,19 +73,19 @@ Redfish prototype releases must reflect:
 
     | Version | Description |
     | --- | --- |
-    | v1.19.1-redfish.beta.1 | First beta prototype on Console v1.19.1. |
-    | v1.19.1-redfish.beta.2 | Second beta on Console v1.19.1 with Redfish fixes/enhancements. |
-    | v1.20.1-redfish.beta.2 | Console sync to v1.20.1 with no Redfish changes (iteration unchanged). |
-    | v1.20.1-redfish.beta.3 | Third beta on Console v1.20.1 with Redfish fixes/enhancements. |
+    | v1.19.1-redfish.preview.1 | First preview release on Console v1.19.1. |
+    | v1.19.1-redfish.preview.2 | Second preview release on Console v1.19.1 with Redfish fixes/enhancements. |
+    | v1.20.1-redfish.preview.2 | Console sync to v1.20.1 with no Redfish changes (iteration unchanged). |
+    | v1.20.1-redfish.preview.3 | Third preview release on Console v1.20.1 with Redfish fixes/enhancements. |
 
 3. Transition to GA: upon approval:
-    - `redfish-eval` is merged into `main`
+    - `redfish-preview` is merged into `main`
     - Standard Console SemVer applies
     - No `redfish` suffix remains
 
-### Redfish Prototype Release Artifacts
+### Redfish Preview Release Artifacts
 
-Prototype releases will include full Console binaries (UI + backend):
+Preview releases will include full Console binaries (UI + backend):
 
 - Linux ARM64 Console (Full)
 - Linux x64 Console (Full)
@@ -94,9 +94,9 @@ Prototype releases will include full Console binaries (UI + backend):
 
 Headless variant expansion remains scoped to GA releases under `main`.
 
-### Synchronization Policy (main → redfish-eval)
+### Synchronization Policy (main → redfish-preview)
 
-Synchronization from `main` into `redfish-eval` will be manual. Synchronization must occur when:
+Synchronization from `main` into `redfish-preview` will be manual. Synchronization must occur when:
 
 - Console features are required for Redfish evaluation.
 - Console bug fixes impact Redfish functionality.
