@@ -24,7 +24,7 @@ Goals:
 
 Decision:
 
-- Merge the forked content into a dedicated upstream branch: `redfish-preview`.
+- Merge the forked content into a dedicated upstream branch: `redfish`.
 - Keep `main` as the GA production line.
 - Retire the fork after migration.
 - Merge into `main` only after graduation criteria are satisfied and formally approved.
@@ -38,7 +38,7 @@ main  ------------------------------------->  (GA Console Releases)
 |                |                 |
 |                |                 |
 |                |                 |
-+------ merge ----> redfish-preview ------------------> (Preview Releases)
++------ merge ----> redfish ------------------> (Preview Releases)
                     ^          ^           ^
                     |          |           |
             periodic sync    |      redfish changes
@@ -49,10 +49,10 @@ main  ------------------------------------->  (GA Console Releases)
 #### Flow Description
 
 1. `main` produces GA Console releases.
-2. `redfish-preview` is manually synchronized from `main`.
-3. Redfish-specific preview changes occur only in `redfish-preview`.
-4. Preview releases are tagged from `redfish-preview`.
-5. Upon GA approval, `redfish-preview` is merged into `main`.
+2. `redfish` is manually synchronized from `main`.
+3. Redfish-specific preview changes occur only in `redfish`.
+4. Preview releases are tagged from `redfish`.
+5. Upon GA approval, `redfish` is merged into `main`.
 
 ### Release Versioning Strategy (SemVer-Aligned)
 
@@ -79,7 +79,7 @@ Redfish preview releases must reflect:
     | v1.20.1-redfish.preview.3 | Third preview release on Console v1.20.1 with Redfish fixes/enhancements. |
 
 3. Transition to GA: upon approval:
-    - `redfish-preview` is merged into `main`
+    - `redfish` is merged into `main`
     - Standard Console SemVer applies
     - No `redfish` suffix remains
 
@@ -94,9 +94,9 @@ Preview releases will include full Console binaries (UI + backend):
 
 Headless variant expansion remains scoped to GA releases under `main`.
 
-### Synchronization Policy (main → redfish-preview)
+### Synchronization Policy (main → redfish)
 
-Synchronization from `main` into `redfish-preview` will be manual. Synchronization must occur when:
+Synchronization from `main` into `redfish` will be manual. Synchronization must occur when:
 
 - Console features are required for Redfish evaluation.
 - Console bug fixes impact Redfish functionality.
