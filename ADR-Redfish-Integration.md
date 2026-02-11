@@ -85,7 +85,7 @@ Redfish preview releases must reflect:
 
 ### Redfish Preview Release Artifacts
 
-Preview releases will include full Console binaries (UI + backend):
+Preview releases will include full Console binaries (UI + backend) and the releases would made available as part of the standard [Console release process](<https://github.com/device-management-toolkit/console/releases>). The following variants are planned for Redfish preview releases:
 
 - Linux ARM64 Console (Full)
 - Linux x64 Console (Full)
