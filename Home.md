@@ -9,7 +9,7 @@ ADRs
 | ADR | Status |
 | --- | --- |
 | [[AMT Console Technology Stack]] | Declined |
-| [[ADR-Redfish-Integration]] | Proposed |
+| [[ADR-Redfish-Integration]] | Accepted |
 | [[Console Data Storage]] | Proposed |
 
 Developer Guides

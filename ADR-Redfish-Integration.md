@@ -1,6 +1,6 @@
 # ADR: Redfish Integration and Release Strategy
 
-## Status: Proposed
+## Status: Accepted
 
 ## Context
 
@@ -69,14 +69,14 @@ Redfish preview releases must reflect:
 #### Versioning Rules
 
 1. Redfish-only changes (same Console base): increment `iteration`.
-2. Console sync only (no Redfish changes): update console version, keep `iteration`.
+2. Console sync only (no Redfish changes): update console version, reset `iteration`.
 
     | Version | Description |
     | --- | --- |
-    | v1.19.1-redfish.preview.1 | First preview release on Console v1.19.1. |
-    | v1.19.1-redfish.preview.2 | Second preview release on Console v1.19.1 with Redfish fixes/enhancements. |
-    | v1.20.1-redfish.preview.2 | Console sync to v1.20.1 with no Redfish changes (iteration unchanged). |
-    | v1.20.1-redfish.preview.3 | Third preview release on Console v1.20.1 with Redfish fixes/enhancements. |
+    | v1.20.0-redfish.preview.1 | First preview release on Console v1.19.1. |
+    | v1.20.0-redfish.preview.2 | Second preview release on Console v1.19.1 with Redfish fixes/enhancements. |
+    | v1.20.1-redfish.preview.1 | Console sync to v1.20.1 with no Redfish changes (iteration reset). |
+    | v1.20.1-redfish.preview.2 | Second preview release on Console v1.20.1 with Redfish fixes/enhancements. |
 
 3. Transition to GA: upon approval:
     - `redfish` is merged into `main`
@@ -85,14 +85,7 @@ Redfish preview releases must reflect:
 
 ### Redfish Preview Release Artifacts
 
-Preview releases will include full Console binaries (UI + backend) and the releases would made available as part of the standard [Console release process](<https://github.com/device-management-toolkit/console/releases>). The following variants are planned for Redfish preview releases:
-
-- Linux ARM64 Console (Full)
-- Linux x64 Console (Full)
-- macOS ARM64 Console (Full)
-- Windows x64 Console (Full)
-
-Headless variant expansion remains scoped to GA releases under `main`.
+Preview releases will include full binaries and documentation, but will be clearly marked as "pre-release".
 
 ### Synchronization Policy (main → redfish)
 
