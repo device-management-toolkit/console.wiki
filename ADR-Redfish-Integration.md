@@ -75,8 +75,8 @@ Redfish preview releases must reflect:
     | --- | --- |
     | v1.20.0-redfish.preview.1 | First preview release on Console v1.19.1. |
     | v1.20.0-redfish.preview.2 | Second preview release on Console v1.19.1 with Redfish fixes/enhancements. |
-    | v1.20.1-redfish.preview.1 | Console sync to v1.20.1 with no Redfish changes (iteration reset). |
-    | v1.20.1-redfish.preview.2 | Second preview release on Console v1.20.1 with Redfish fixes/enhancements. |
+    | v1.21.1-redfish.preview.1 | Console sync to v1.20.1 with no Redfish changes (iteration reset). |
+    | v1.21.1-redfish.preview.2 | Second preview release on Console v1.20.1 with Redfish fixes/enhancements. |
 
 3. Transition to GA: upon approval:
     - `redfish` is merged into `main`
