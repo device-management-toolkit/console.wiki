@@ -10,6 +10,7 @@ ADRs
 | --- | --- |
 | [[AMT Console Technology Stack]] | Declined |
 | [[ADR-discovery]] | Proposed |
+| [[ADR-middleware-extensibility]] | Proposed |
 | [[ADR-Redfish-Integration]] | Accepted |
 | [[Console Data Storage]] | Proposed |
 
