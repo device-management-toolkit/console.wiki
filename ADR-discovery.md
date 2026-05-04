@@ -139,7 +139,7 @@ Import `internal/device`, `internal/commands/amtinfo`, and `internal/lm` package
 
 ## References
 
-- [discovery-detailed-analysis.md](./discovery-detailed-analysis.md) — full gap analysis, entity structure, API change details, and agent distribution design
+- [discovery-detailed-analysis.md](./discovery-detailed-analysis) — full gap analysis, entity structure, API change details, and agent distribution design
 - [rpc-go internal/device/api.go](https://github.com/device-management-toolkit/rpc-go/blob/next/internal/device/api.go) — `DevicePayload` struct
 - [rpc-go internal/rps/message.go](https://github.com/device-management-toolkit/rpc-go/blob/next/internal/rps/message.go) — `MessagePayload` struct
 - [kardianos/service](https://github.com/kardianos/service) — cross-platform service library
