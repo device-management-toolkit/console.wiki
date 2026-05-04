@@ -493,13 +493,13 @@ A key deployment challenge is getting the discovery agent binary — and the cre
 
 ##### Proposed Distribution Model: Console-hosted agent download API
 
-Console exposes two endpoints that an operator (or an IT automation tool) calls in sequence: one to download the platform-appropriate agent binary and one to download a pre-populated configuration file containing Console credentials. Both steps are authenticated; the operator deploys the binary and config together onto the device.
+Console exposes two endpoints that an operator (or an IT automation tool) calls in sequence: one to obtain the platform-appropriate agent binary and one to download a pre-populated configuration file containing Console credentials. Both steps are authenticated; the operator deploys the binary and config together onto the device.
 
 **New Console endpoints:**
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/v1/discovery/agent?platform=windows\|linux` | Returns the `rpc-discovery` binary for the requested platform as an `application/octet-stream` download |
+| `GET` | `/api/v1/discovery/agent?platform=windows\|linux` | Issues an HTTP 302 redirect to the GitHub Releases download URL for the configured `rpc-discovery` release version and requested platform |
 | `GET` | `/api/v1/discovery/agent/config` | Returns a signed `agent-config.yaml` (YAML) containing the Console URL, a scoped API token, and the reporting interval — generated per request for the authenticated operator |
 
 **Bootstrap flow:**
@@ -508,7 +508,7 @@ Console exposes two endpoints that an operator (or an IT automation tool) calls 
 sequenceDiagram
     actor Operator
     participant Console
-    participant Automation as GitHub Release
+    participant GHRelease as GitHub Releases
     participant Device as Target Device
     participant Agent as rpc-discovery (service)
 
@@ -516,7 +516,9 @@ sequenceDiagram
     Console-->>Operator: Session established
 
     Operator->>Console: GET /api/v1/discovery/agent?platform=windows|linux
-    Console-->>Operator: rpc-discovery binary (application/octet-stream)
+    Console-->>Operator: 302 redirect → GitHub Releases asset URL
+    Operator->>GHRelease: Follow redirect
+    GHRelease-->>Operator: rpc-discovery binary (application/octet-stream)
 
     Operator->>Console: GET /api/v1/discovery/agent/config
     Console-->>Operator: agent-config.yaml (Console URL, scoped JWT, interval)
@@ -550,7 +552,7 @@ skipCertCheck: false
 
 - The token issued in the config file should be scoped to the `discovery:write` permission only — it cannot manage devices or read credentials.
 - Console should support token revocation per device or per batch to allow decommissioning agents without rotating the global credential.
-- The binary served from `/api/v1/discovery/agent` should be the official release artifact (checksummed and optionally code-signed); Console stores it as a static asset and does not build it on demand.
+- The binary served from `/api/v1/discovery/agent` is the official GitHub Releases artifact (checksummed and optionally code-signed); Console stores only the configured release version string and constructs the redirect URL from it — no binary is stored in Console itself.
 - The config download endpoint (`/api/v1/discovery/agent/config`) requires authentication so that only authorised operators can generate agent credentials.
 
 **Alternative delivery mechanisms** (for environments without direct Console access from end devices):

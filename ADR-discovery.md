@@ -81,10 +81,10 @@ Console exposes two download endpoints:
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/v1/discovery/agent?platform=windows\|linux` | Serve the `rpc-discovery` binary as an `application/octet-stream` download |
+| `GET /api/v1/discovery/agent?platform=windows\|linux` | Redirect (HTTP 302) to the GitHub Releases download URL for the configured `rpc-discovery` release version |
 | `GET /api/v1/discovery/agent/config` | Serve a per-request signed `agent-config.yaml` containing the Console URL and scoped JWT |
 
-The operator downloads the binary and config separately (both endpoints require authentication), then deploys them together onto the device. Console stores the binary as a static asset (checksummed and optionally code-signed) and generates the config on demand — no bundling or server-side archive assembly is required.
+The operator downloads the binary and config separately (both endpoints require authentication), then deploys them together onto the device. Console stores the configured `rpc-discovery` release version (e.g., `v1.2.3`) and uses it to construct the redirect URL to the corresponding GitHub Releases asset — no binary is stored in Console itself. The config is generated on demand; no bundling or server-side archive assembly is required.
 
 The agent configuration file:
 
