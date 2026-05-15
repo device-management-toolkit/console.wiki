@@ -33,7 +33,7 @@ The table below maps each data field required by the three issues against what i
 | UPID | Discovery | ❌ Not stored | Not collected anywhere today |
 | AMT enabled in BIOS | Discovery | ❌ Not stored | Collectable via rpc-go but not stored |
 | ME Interface Version | Discovery | ❌ Not stored | Not in `deviceInfo` |
-| LMS version / installed | Discovery, LMS Orchestration | ❌ Not stored | Not collected today; #1246 requires detection at registration time — stored as `lmsInstalled` in `discoveryInfo` (partial write at registration; enriched with `lmsVersion` during a full discovery scan) |
+| LMS version / installed | Discovery, LMS Orchestration | ❌ Not stored | Not collected today |
 | OS details (distro, version) | Discovery | ❌ Not stored | Not collected today |
 | CPU details | Discovery | ❌ Not stored | Available via Console CIM API (`/amt/hardwareInfo`) but not persisted |
 | OS IP address | Discovery | ⚠️ Partial — `deviceInfo.ipAddress` is AMT IP | OS IP may differ from AMT IP |
@@ -48,18 +48,18 @@ The table below maps each data field required by the three issues against what i
 
 - **MPS** is the system of record for CIRA connection state and the `deviceInfo` JSON blob. It does not store credentials.
 - **Console** mirrors `deviceInfo`, adds credentials/TLS fields, and is the entry point for all AMT management actions. It has live APIs to query most of the missing fields (network, hardware, features) but **does not persist** them back to the database.
-- The `deviceInfo` JSON column is the natural extension point for adding new discovery fields without a disruptive schema change. Fields that are queried live today (network settings, hardware info, features) should be persisted into this blob (or a new `discoveryInfo` column) by the discovery agent on each report cycle.
-- Fields not yet collected anywhere (UPID, LMS version, OS distro, monitor detection, 802.1x state) require new collection logic — AMT-level fields (UPID) via `rpc amtinfo --sync` in rpc-go; OS-level fields (LMS, OS distro, monitor, 802.1x) via the `rpc-discovery` OS collector on the device.
+- The `deviceInfo` JSON column is the natural extension point for adding new discovery fields without a disruptive schema change. All new fields — both AMT/ME and OS/platform — are added as **flat top-level keys**, consistent with the existing flat AMT keys. Fields that are queried live today (network settings, hardware info, features) should be persisted into this blob by the discovery agent on each report cycle.
+- Fields not yet collected anywhere (UPID, LMS version, OS distro, monitor detection, 802.1x state) require new collection logic. `rpc amtinfo` already collects AMT data and automatically falls back to OS-only data when AMT is unavailable — extending its sync payload to include OS/platform fields is incremental work within rpc-go.
 
-The three features require extending the existing `devices` table with additional persisted data. The proposal is to extend the existing `deviceInfo` JSON column for fields that relate to the managed/activated device, and introduce a new `discoveryInfo` JSON column for fields that are relevant only in the discovery context (OS-level data, platform checks, LMS state). This avoids a disruptive schema migration while keeping the two concerns clearly separated.
+The three features require extending the existing `devices` table with additional persisted data. All new fields are stored in the single `deviceInfo` JSON column as flat top-level keys — consistent with the existing flat AMT keys and fully backward-compatible. A separate `discoveryInfo` column is not introduced — `deviceInfo` is already schemaless, so splitting into a second column would add DTOs, API plumbing, and duplicate SQL + Mongo backend implementations with no querying or migration benefit.
 
 #### Storage Decision Summary
 
 | Concern | Storage Location | Rationale |
 |---|---|---|
-| AMT/ME firmware state (SKU, mode, TLS, UPID) | Extend `deviceInfo` JSON — both MPS and Console | Consistent with today's write path; RPS and `rpc amtinfo --sync` already populate this blob |
-| OS and platform state (LMS, OS details, network adapters) | New `discoveryInfo` JSON column — Console only | Discovery-specific; not relevant for managed-device operations; Console is the primary consumer |
-| LMS presence at registration (`lmsInstalled`) | `discoveryInfo` JSON — Console only, partial write at registration | Consolidates all LMS state; `discoveryInfo` written partially at registration, enriched fully at discovery scan |
+| AMT/ME firmware state (SKU, mode, TLS, UPID) | `deviceInfo` JSON — flat keys, both MPS and Console | Consistent with existing flat AMT keys; fully backward-compatible; RPS and `rpc amtinfo --sync` already populate this blob |
+| OS and platform state (LMS, OS details, network adapters) | `deviceInfo` JSON — flat keys, Console only | Same schemaless column; flat keys are consistent and require no struct nesting in the Go DTOs |
+| LMS presence at registration (`lmsInstalled`) | `deviceInfo.lmsInstalled` — Console only, partial JSON merge at registration | No new column needed; `deviceInfo` already accepts partial JSON merges |
 | Credentials and TLS connection config | Existing Console-only columns — no change | Already correctly separated |
 | Live connection state (`connectionStatus`, `lastConnected`) | Existing MPS columns — no change | Updated at CIRA runtime; not a discovery concern |
 
@@ -75,7 +75,7 @@ erDiagram
         string dnsSuffix "M+C"
         boolean connectionStatus "M+C"
         string mpsusername "M+C"
-        string mpsinstance "M+C"
+        string mpsInstance "M+C"
         string tenantId "M+C"
         string friendlyName "M+C"
         string tags "M+C"
@@ -83,10 +83,16 @@ erDiagram
         timestamp lastSeen "M+C"
         timestamp lastDisconnected "M+C"
         json deviceInfo "M+C"
-        json discoveryInfo "C <<new>>"
+        string username "C"
+        string password "C"
+        string mpspassword "C"
+        string mebxpassword "C"
+        boolean useTLS "C"
+        boolean allowSelfSigned "C"
+        string certHash "C"
     }
 
-    DEVICE_INFO {
+    DEVICE_INFO_AMT {
         string fwVersion "M+C"
         string fwBuild "M+C"
         string fwSku "M+C"
@@ -95,14 +101,11 @@ erDiagram
         string ipAddress "M+C"
         timestamp lastUpdated "M+C"
         string tlsMode "M+C <<new>>"
-        string upid "M+C <<new>>"
+        json upid "M+C <<new>>"
         boolean amtEnabledInBIOS "M+C <<new>>"
         string meInterfaceVersion "M+C <<new>>"
         boolean dhcpEnabled "M+C <<new>>"
         string[] certHashes "M+C <<new>>"
-    }
-
-    DISCOVERY_INFO {
         string lmsVersion "C <<new>>"
         boolean lmsInstalled "C <<new>>"
         string osName "C <<new>>"
@@ -116,67 +119,57 @@ erDiagram
         timestamp lastDiscovered "C <<new>>"
     }
 
-    DEVICES ||--|| DEVICE_INFO : "deviceInfo (JSON)"
-    DEVICES ||--|| DISCOVERY_INFO : "discoveryInfo (JSON)"
+    DEVICES ||--|| DEVICE_INFO_AMT : "deviceInfo (JSON)"
 ```
 
-#### Proposed Extensions to `deviceInfo` JSON
+#### New Flat Extensions to `deviceInfo` JSON
 
-These fields relate to the AMT/ME state of an already-managed or activatable device. They extend the existing `deviceInfo` blob, keeping the same write path (RPS activation + `rpc amtinfo --sync`).
+These fields are added as **flat top-level keys** within the existing `deviceInfo` JSON blob, consistent with all existing keys (`fwVersion`, `fwBuild`, etc.) and fully backward-compatible. The write path is unchanged (RPS activation + `rpc amtinfo --sync`). `rpc amtinfo` already collects AMT data and falls back to OS-only data when AMT is unavailable, so OS/platform fields can be populated even without AMT connectivity.
 
-| Field | Type | Feature | Collection Method | Presence |
-|---|---|---|---|---|
-| `tlsMode` | string | Discovery | `AMT_TLSProtocolEndpointCollection` via WSMAN (`/amt/tls/:guid`) | M + C |
-| `upid` | string | Discovery | `AMT_SetupAndConfigurationService.GetUuid` — already in rpc-go `InfoResult` | M + C |
-| `amtEnabledInBIOS` | boolean | Discovery | `AMT_BootSettingData` via WSMAN or rpc-go amtinfo | M + C |
-| `meInterfaceVersion` | string | Discovery | `CIM_SoftwareIdentity` (ME version) — via `GET /amt/version/:guid` in Console | M + C |
-| `dhcpEnabled` | boolean | Discovery | `AMT_EthernetPortSettings.DHCPEnabled` — already in `GET /amt/networkSettings/:guid` | M + C |
-| `certHashes` | string[] | Discovery | Sent in rpc-go activation payload (`MessagePayload.CertificateHashes`) — already collected, not persisted | M + C |
+| Field | Type | Example | Feature | Collection Method | Presence |
+|---|---|---|---|---|---|
+| `tlsMode` | string | `"TLS 1.2"` | Discovery | `AMT_TLSProtocolEndpointCollection` via WSMAN (`/amt/tls/:guid`) | M + C |
+| `upid` | json | `{"oemPlatformIdType":"Not Set (0)","oemId":"","csmeId":"4A45A39C5ED94620…82510000"}` | Discovery | `UPID.MarshalJSON()` in rpc-go `pkg/upid` — already in `InfoResult`; keys: `oemPlatformIdType`, `oemId`, `csmeId` | M + C |
+| `amtEnabledInBIOS` | boolean | `true` | Discovery | `AMT_BootSettingData` via WSMAN or rpc-go amtinfo | M + C |
+| `meInterfaceVersion` | string | `"16.1.25.2124"` | Discovery | `CIM_SoftwareIdentity` (ME version) — via `GET /amt/version/:guid` in Console | M + C |
+| `dhcpEnabled` | boolean | `true` | Discovery | `AMT_EthernetPortSettings.DHCPEnabled` — already in `GET /amt/networkSettings/:guid` | M + C |
+| `certHashes` | string[] | `["a1b2c3…"]` | Discovery | Sent in rpc-go activation payload (`MessagePayload.CertificateHashes`) — already collected, not persisted | M + C |
 
 > **Key:** M = MPS · C = Console · M + C = both
 
-### Proposed New `discoveryInfo` JSON Column
+#### OS and Platform Fields (flat keys, Console only)
 
-These fields describe the OS environment and platform state rather than AMT configuration. They are only meaningful in the discovery context and do not belong in the managed-device `deviceInfo` blob.
+These fields describe the OS environment and platform state rather than AMT configuration. They are stored as flat top-level keys within the existing `deviceInfo` JSON column (Console only) — no new column or sub-object is introduced.
 
 > **Key:** for Presence M = MPS · C = Console · M + C = both
 
-| Field | Type | Feature | Collection Method | Presence |
-|---|---|---|---|---|
-| `lmsVersion` | string | Discovery, LMS Orchestration | rpc-discovery OS collector — OS package query or LMS API | C |
-| `lmsInstalled` | boolean | Discovery, LMS Orchestration | rpc-discovery OS collector — check process/service presence; partial write at registration (#1246), enriched at discovery scan | C |
-| `osName` | string | Discovery | rpc-discovery OS collector — `runtime.GOOS` (no `rpc` needed) | C |
-| `osVersion` | string | Discovery | rpc-discovery OS collector — OS version API (no `rpc` needed) | C |
-| `osDistro` | string | Discovery | rpc-discovery OS collector — Linux: `/etc/os-release`; Windows: WMI (no `rpc` needed) | C |
-| `cpuModel` | string | Discovery | rpc-discovery OS collector — Linux: `/proc/cpuinfo`; Windows: WMI `Win32_Processor` (no WSMAN; works on non-AMT devices) | C |
-| `osIpAddress` | string | Discovery | rpc-discovery OS collector — `net.InterfaceAddrs()` (no `rpc` needed) | C |
-| `ethernetAdapterCount` | int | Discovery | rpc-discovery OS collector — `net.Interfaces()` (no `rpc` needed) | C |
-| `monitorConnected` | boolean | Discovery | rpc-discovery OS collector — Windows: `EnumDisplayMonitors`; Linux: EDID/DRM check (no `rpc` needed) | C |
-| `ieee8021xEnabled` | boolean | Discovery | rpc-discovery OS collector — Linux: `nmcli`/`wpa_supplicant` config; Windows: WMI `Win32_NetworkAdapterConfiguration` (no WSMAN; works on non-AMT devices) | C |
-| `lastDiscovered` | timestamp | Discovery (NFR) | Set by rpc-discovery agent on each report cycle | C |
+| Field | Type | Example | Feature | Collection Method | Presence |
+|---|---|---|---|---|---|
+| `lmsVersion` | string | `"2410.5.0.0"` | Discovery, LMS Orchestration | `rpc amtinfo --sync` (OS collection) — OS package query or LMS API | C |
+| `lmsInstalled` | boolean | `true` | Discovery, LMS Orchestration | `rpc amtinfo --sync` (OS collection) — check process/service presence; partial write at registration (#1246), enriched at discovery scan | C |
+| `osName` | string | `"linux"`, `"windows"` | Discovery | `rpc amtinfo --sync` (OS collection) — `runtime.GOOS` | C |
+| `osVersion` | string | `"6.8.0-51-generic"`, `"10.0.26100"` | Discovery | `rpc amtinfo --sync` (OS collection) — OS version API | C |
+| `osDistro` | string | `"Ubuntu 24.04 LTS"`, `""` (Windows) | Discovery | `rpc amtinfo --sync` (OS collection) — Linux: `/etc/os-release`; Windows: WMI | C |
+| `cpuModel` | string | `"Intel(R) Core(TM) Ultra 7 165H"` | Discovery | `rpc amtinfo --sync` (OS collection) — Linux: `/proc/cpuinfo`; Windows: WMI `Win32_Processor` | C |
+| `osIpAddress` | string | `"10.49.76.163"` | Discovery | `rpc amtinfo --sync` (OS collection) — `net.InterfaceAddrs()` | C |
+| `ethernetAdapterCount` | int | `2` | Discovery | `rpc amtinfo --sync` (OS collection) — `net.Interfaces()` | C |
+| `monitorConnected` | boolean | `true` | Discovery | `rpc amtinfo --sync` (OS collection) — Windows: `EnumDisplayMonitors`; Linux: EDID/DRM check | C |
+| `ieee8021xEnabled` | boolean | `false` | Discovery | `rpc amtinfo --sync` (OS collection) — Linux: `nmcli`/`wpa_supplicant` config; Windows: WMI `Win32_NetworkAdapterConfiguration` | C |
+| `lastDiscovered` | timestamp | `"2026-05-14T10:23:00Z"` | Discovery (NFR) | Set by `rpc amtinfo --sync` on each report cycle | C |
 
 #### LMS Availability — Storage Placement Decision
 
-rpc-go#1246 explicitly calls for storing LMS presence in the "device information table". However, this requires a deliberate placement decision given the two-blob design.
+rpc-go#1246 explicitly calls for storing LMS presence in the "device information table". All fields in `deviceInfo` are flat, so `lmsInstalled` is simply added as a flat key alongside the existing AMT fields.
 
-**Arguments for `deviceInfo`**
-- The issue author explicitly targets the device information table.
-- The write event is registration time (v3 orchestration), not a discovery scan cycle — a device that is registered but never scanned would otherwise have no LMS data.
+**Decision: `deviceInfo.lmsInstalled` (flat)**
 
-**Arguments for `discoveryInfo`**
-- LMS is an OS-level service, not an AMT/ME firmware concept. The design principle is: AMT/ME state → `deviceInfo`, OS/platform state → `discoveryInfo`.
-- `discoveryInfo` already defines `lmsInstalled` (boolean) and `lmsVersion` (string). Adding `isLmsAvailable` to `deviceInfo` splits LMS data across two blobs.
-- Consolidating all LMS state in one location simplifies queries and UI display.
+All LMS state is stored as flat keys in `deviceInfo`. Concretely:
 
-**Decision: `discoveryInfo` with partial writes at registration**
-
-`discoveryInfo` is the correct home. The write path for `discoveryInfo` must be extended to accept **partial writes at registration time**, not only during full discovery scans. Concretely:
-
-- The boolean from rpc-go#1246 maps to the existing `lmsInstalled` field in `discoveryInfo` — no new field is needed.
-- The Console registration handler writes just `lmsInstalled` into `discoveryInfo` when the device registers, leaving all other fields null until a discovery scan runs.
+- The boolean from rpc-go#1246 maps to `deviceInfo.lmsInstalled` — no new column or sub-object is needed.
+- The Console registration handler performs a partial JSON merge into `deviceInfo`, writing only `{ "lmsInstalled": <value> }` when the device registers, leaving all other new fields absent until a discovery scan runs.
 - A subsequent discovery scan enriches the same blob with `lmsVersion`, `osName`, and the remaining platform fields.
 
-This avoids splitting LMS data, respects the design principle, and ensures LMS presence is captured immediately at registration even for devices that never undergo a full discovery scan.
+This stores all LMS state in one place, requires no new column (and therefore no new DTO, no new `Repository` method, and no duplicate SQL + Mongo implementations), and ensures LMS presence is captured immediately at registration even for devices that never undergo a full discovery scan.
 
 ### API Impact Analysis
 
@@ -218,28 +211,27 @@ rpc activate -u wss://rps.example.com --profile <profile>
 
 rpc-go sends a `MessagePayload` to RPS over WebSocket. This path does not call `POST /api/v1/devices` directly from rpc-go.
 
-The new LMS detection (rpc-go#1246) must be propagated through **both** paths, and Console's registration handler must persist the flag into `discoveryInfo.lmsInstalled`.
+The new LMS detection (rpc-go#1246) must be propagated through **both** paths, and Console's registration handler must persist the flag into `deviceInfo.lmsInstalled`.
 
 #### API Change Summary
 
 | # | Endpoint | Service | Type | Feature |
 |---|---|---|---|---|
-| 1 | `POST /api/v1/devices` | Console only | Modify — accept `isLMSAvailable` in registration body | LMS Orchestration |
-| 2 | `POST /api/v1/devices/discovery` | Console only | **New** | Discovery |
-| 3 | `GET /api/v1/devices[/:guid]` | Console only | Modify — include `discoveryInfo` in response | Discovery, SKU/Mode UI |
-| 4 | `GET /api/v1/devices` | Console only | Modify — add filter/sort query params | Discovery |
-| 5 | `GET /api/v1/devices/export` | Console only | **New** | Discovery |
-| 6 | `PATCH /api/v1/devices` | Console + MPS | Modify — extend `deviceInfo` fields | Discovery, SKU/Mode UI |
-| 7 | `PATCH /api/v1/devices` | Console only | Modify — accept `discoveryInfo` partial payload | Discovery, LMS Orchestration |
-| 8 | `rpc amtinfo --sync` payload | rpc-go | Modify — extend `syncDeviceInfo` + add `discoveryInfo` | Discovery |
-| 9 | rpc-go registration payloads | rpc-go | Modify — add `isLMSAvailable` (Path A `DevicePayload`) + `lmsInstalled` (Path B `MessagePayload`) | LMS Orchestration |
+| 1 | `POST /api/v1/devices` | Console only | Modify — accept `isLMSAvailable`; write to `deviceInfo.lmsInstalled` | LMS Orchestration |
+| 2 | `GET /api/v1/devices[/:guid]` | Console only | Modify — return all `deviceInfo` fields including new flat keys | Discovery, SKU/Mode UI |
+| 3 | `GET /api/v1/devices` | Console only | Modify — add filter/sort query params | Discovery |
+| 4 | `GET /api/v1/devices/export` | Console only | **New** | Discovery |
+| 5 | `PATCH /api/v1/devices` | Console + MPS | Modify — extend `deviceInfo` with new flat fields; **fix Console wiring — payload currently received but dropped**; returns `404` for unknown GUIDs (no server-side upsert — agent handles 404 with a `POST` fallback) | Discovery, SKU/Mode UI, LMS Orchestration |
+| 6 | `rpc amtinfo --sync` payload | rpc-go | Modify — extend `syncDeviceInfo` with new flat fields; `rpc amtinfo` already falls back to OS-only when AMT is unavailable; **add 404→POST fallback in `SyncDeviceInfo`: on `404` from `PATCH`, call `POST /api/v1/devices` to create a minimal `connectionStatus=discovered` record, then re-issue the `PATCH`** | Discovery |
+| 7 | rpc-go registration payloads | rpc-go | Modify — add `isLMSAvailable` (Path A `DevicePayload`) + `lmsInstalled` (Path B `MessagePayload`) | LMS Orchestration |
 
 #### Required API Changes
 
 ##### 1. `POST /api/v1/devices` — Accept `isLMSAvailable` in registration body _(Console — Modify)_
 
 **Feature:** LMS Orchestration (rpc-go#1246)
-**Change:** The existing device registration endpoint must accept a new `isLMSAvailable` boolean field in the request body and persist it as `discoveryInfo.lmsInstalled` (a partial write into the `discoveryInfo` column; all other `discoveryInfo` fields remain null until a discovery scan runs).
+
+**Change:** The existing device registration endpoint must accept a new `isLMSAvailable` boolean field in the request body and persist it as the flat key `deviceInfo.lmsInstalled` (a partial JSON merge into `deviceInfo`; all other new fields remain absent until a discovery scan runs).
 
 This is a Console-side change that receives the value sent by rpc-go Path A (local activation). The `DevicePayload` struct in rpc-go `internal/device/api.go` must be extended with the field:
 
@@ -249,62 +241,23 @@ IsLMSAvailable bool `json:"isLMSAvailable"`
 
 | JSON field | Maps to | Type | Write event |
 |---|---|---|---|
-| `isLMSAvailable` | `discoveryInfo.lmsInstalled` | boolean | Device registration via Path A |
+| `isLMSAvailable` | `deviceInfo.lmsInstalled` | boolean | Device registration via Path A |
 
-Console handler must read `isLMSAvailable` from the POST body and write `{ "lmsInstalled": <value> }` as a partial upsert into the `discoveryInfo` column. No equivalent change is needed in MPS.
-
----
-
-##### 2. `POST /api/v1/devices/discovery` — New discovery report endpoint _(Console — New)_
-
-**Feature:** Device Discovery
-**Change:** A dedicated endpoint for the discovery agent to submit a full discovery report for a device (identified by UUID or hostname). This is distinct from the `PATCH /api/v1/devices` used for device management, allowing cleaner separation of concerns and a different auth scope if needed.
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/api/v1/devices/discovery` | Accepts a full discovery payload; upserts `discoveryInfo` and merges new `deviceInfo` fields |
-
-Request body:
-
-```json
-{
-  "guid": "...",
-  "deviceInfo": {
-    "tlsMode": "...",
-    "upid": "...",
-    "amtEnabledInBIOS": true,
-    "meInterfaceVersion": "...",
-    "dhcpEnabled": true,
-    "certHashes": ["..."]
-  },
-  "discoveryInfo": {
-    "lmsInstalled": true,
-    "lmsVersion": "2025.1.0",
-    "osName": "Windows",
-    "osVersion": "11",
-    "osDistro": "Windows 11 Pro",
-    "cpuModel": "Intel Core Ultra 7 165H",
-    "osIpAddress": "192.168.1.100",
-    "ethernetAdapterCount": 2,
-    "monitorConnected": true,
-    "ieee8021xEnabled": false,
-    "lastDiscovered": "2026-04-24T10:00:00Z"
-  }
-}
-```
+Console handler must read `isLMSAvailable` from the POST body and perform a partial JSON merge into the `deviceInfo` column: `{ "lmsInstalled": <value> }`. No new column is created; the existing `deviceInfo` JSON blob is updated in place. No equivalent change is needed in MPS.
 
 ---
 
-##### 3. `GET /api/v1/devices` and `GET /api/v1/devices/:guid` — Return `discoveryInfo` _(Console — Modify)_
+##### 2. `GET /api/v1/devices` and `GET /api/v1/devices/:guid` — Return all `deviceInfo` fields _(Console — Modify)_
 
 **Feature:** Device Discovery, SKU/Mode UI
-**Change:** Add `discoveryInfo` to the response DTO alongside the existing `deviceInfo`. The field should be omitted (`omitempty`) when null.
 
-MPS's equivalent `GET /api/v1/devices` endpoints are not affected — `discoveryInfo` is a Console-only column.
+**Change:** Ensure all `deviceInfo` fields are returned in the response DTO, including all new flat keys. New fields absent from a given device (not yet collected) should be omitted (`omitempty`).
+
+MPS's equivalent `GET /api/v1/devices` endpoints return only the AMT fields they know about — OS/platform fields are Console-only.
 
 ---
 
-##### 4. `GET /api/v1/devices` — Add filtering and sorting query parameters _(Console — Modify)_
+##### 3. `GET /api/v1/devices` — Add filtering and sorting query parameters _(Console — Modify)_
 
 **Feature:** Device Discovery
 **Change:** The discovery dashboard requires server-side filtering and sorting on the new fields. Extend the existing `GET /api/v1/devices` to support:
@@ -318,248 +271,368 @@ MPS's equivalent `GET /api/v1/devices` endpoints are not affected — `discovery
 | `sort` | `hostname`, `fwVersion` | Sort column |
 | `order` | `asc` / `desc` | Sort direction |
 
-These map to new SQL query clauses against the `deviceInfo` and `discoveryInfo` JSON columns.
+These map to new SQL query clauses against the `deviceInfo` JSON column (using JSON path operators for the new flat keys).
 
 ---
 
-##### 5. `GET /api/v1/devices/export` — New export endpoint _(Console — New)_
+##### 4. `GET /api/v1/devices/export` — New export endpoint _(Console — New)_
 
 **Feature:** Device Discovery (NFR)
 **Change:** Add a new endpoint that returns all discovery data as a downloadable file (CSV or JSON).
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/v1/devices/export` | Returns all devices with `deviceInfo` + `discoveryInfo` as CSV/JSON |
+| `GET` | `/api/v1/devices/export` | Returns all devices with all `deviceInfo` fields as CSV/JSON |
 
 Query parameters: `format=csv|json`, same filter parameters as the list endpoint.
 
 ---
 
-##### 6. `PATCH /api/v1/devices` — Extend `deviceInfo` payload _(Console — Modify)_
+##### 5. `PATCH /api/v1/devices` — Extend `deviceInfo` with new flat fields + fix Console wiring _(Console — Modify)_
 
-**Feature:** Discovery, SKU/Mode UI
-**Change:** The request body's `deviceInfo` object must accept the new fields added to the `deviceInfo` blob. No new endpoint is needed — the existing PATCH is extended.
+**Feature:** Discovery, SKU/Mode UI, LMS Orchestration
 
-Fields to add to the accepted `deviceInfo` payload:
+**Change:** The request body's `deviceInfo` object must accept all new flat keys. The existing `PATCH` handler returns `404` for unknown GUIDs — this is correct REST behaviour and is **not** changed. Unmanaged devices are handled client-side in `rpc amtinfo --sync` (see §6 below).
+
+| Scenario | Handler behaviour |
+|---|---|
+| GUID matches an existing device record | Merge the `deviceInfo` JSON fields into the existing row (existing behaviour, just extended to persist the payload) |
+| GUID is unknown | Return `404` — agent handles this by calling `POST /api/v1/devices` first, then re-issuing the `PATCH` |
+
+> **Required wiring fix:** Console currently receives the `deviceInfo` payload from `rpc amtinfo --sync` but **drops it without persisting** — `DeviceInfo` is commented out in `dtoToEntity`/`entityToDTO` and `"deviceinfo"` is absent from `deviceFieldSetters`. The PATCH handler must be updated to deserialise the payload and merge it into the `deviceInfo` column. Until this is fixed, no new fields sent by `rpc amtinfo --sync` will be stored.
+
+`rpc amtinfo` already falls back to OS-only data collection when AMT is unavailable on a device, so OS/platform fields can be populated even for non-activated devices.
+
+AMT/ME fields to add to the accepted `deviceInfo` payload:
 
 | Field | Type | Populated By |
 |---|---|---|
 | `tlsMode` | string | `rpc amtinfo --sync` (reads `AMT_TLSProtocolEndpointCollection`) |
-| `upid` | string | `rpc amtinfo --sync` (reads `AMT_SetupAndConfigurationService.GetUuid`) |
+| `upid` | json | `rpc amtinfo --sync` — `UPID.MarshalJSON()` emits `{oemPlatformIdType, oemId, csmeId}`; stored as a nested JSON object within `deviceInfo` |
 | `amtEnabledInBIOS` | boolean | `rpc amtinfo --sync` (reads `AMT_BootSettingData`) |
 | `meInterfaceVersion` | string | `rpc amtinfo --sync` (reads `CIM_SoftwareIdentity`) |
 | `dhcpEnabled` | boolean | `rpc amtinfo --sync` (reads `AMT_EthernetPortSettings.DHCPEnabled`) |
 | `certHashes` | string[] | RPS activation payload (`MessagePayload.CertificateHashes`) |
 
-Console must deserialise these into the `DeviceInfo` struct and persist them into the `deviceInfo` JSON column. No schema migration is required — `deviceInfo` is already a TEXT/JSON column.
+Console must deserialise these into the `DeviceInfo` struct and merge them into the `deviceInfo` JSON column. No schema migration is required — `deviceInfo` is already a TEXT/JSON column.
 
-The `rpc-go` `syncDeviceInfo` struct and `MessagePayload` struct must also be extended to carry these fields.
+OS/platform fields to add to the accepted `deviceInfo` payload:
 
----
-
-##### 7. `PATCH /api/v1/devices` — Accept `discoveryInfo` partial payload _(Console — Modify)_
-
-**Feature:** Device Discovery, LMS Orchestration
-**Change:** The existing PATCH must additionally accept an optional `discoveryInfo` JSON object and merge it into the new `discoveryInfo` column (Console only). The merge must be additive — fields present in the payload overwrite the stored value; absent fields are left unchanged, enabling partial writes.
-
-This endpoint handles **post-registration** write events only:
-- **At `amtinfo --sync`**: rpc-go can include a partial `discoveryInfo` object with any fields collected during a sync run.
-- **At discovery scan** (`console#858`): the discovery agent sends a full `discoveryInfo` object.
-
-> **Note:** The initial `lmsInstalled` write at device registration time goes via `POST /api/v1/devices` (item #1 above), not this PATCH. For Path B (remote via RPS), RPS forwards the value to Console through its own registration flow.
-
-Fields accepted in `discoveryInfo`:
-
-| Field | Type | Write Event |
-|---|---|---|
-| `lmsInstalled` | boolean | `amtinfo --sync` + Discovery scan |
-| `lmsVersion` | string | Discovery scan |
-| `osName` | string | Discovery scan |
-| `osVersion` | string | Discovery scan |
-| `osDistro` | string | Discovery scan |
-| `cpuModel` | string | Discovery scan |
-| `osIpAddress` | string | Discovery scan |
-| `ethernetAdapterCount` | int | Discovery scan |
-| `monitorConnected` | boolean | Discovery scan |
-| `ieee8021xEnabled` | boolean | Discovery scan |
-| `lastDiscovered` | timestamp | Discovery scan |
+| Field | Type | Example | Populated By |
+|---|---|---|---|
+| `lmsInstalled` | boolean | `true` | `rpc amtinfo --sync` + registration (rpc-go#1246) |
+| `lmsVersion` | string | `"2410.5.0.0"` | Discovery scan |
+| `osName` | string | `"linux"`, `"windows"` | `rpc amtinfo --sync` (OS fallback) |
+| `osVersion` | string | `"6.8.0-51-generic"`, `"10.0.26100"` | `rpc amtinfo --sync` (OS fallback) |
+| `osDistro` | string | `"Ubuntu 24.04 LTS"`, `""` (Windows) | `rpc amtinfo --sync` (OS fallback) |
+| `cpuModel` | string | `"Intel(R) Core(TM) Ultra 7 165H"` | Discovery scan |
+| `osIpAddress` | string | `"10.49.76.163"` | `rpc amtinfo --sync` (OS fallback) |
+| `ethernetAdapterCount` | int | `2` | Discovery scan |
+| `monitorConnected` | boolean | `true` | Discovery scan |
+| `ieee8021xEnabled` | boolean | `false` | Discovery scan |
+| `lastDiscovered` | timestamp | `"2026-05-14T10:23:00Z"` | Discovery scan |
 
 ---
 
-##### 8. `rpc-go` — Extend `amtinfo --sync` payload _(rpc-go — Modify)_
+##### 6. `rpc-go` — Extend `amtinfo --sync` payload _(rpc-go — Modify)_
 
 **Feature:** Discovery, LMS Orchestration
-**Change:** Extend the `syncDeviceInfo` struct to include the new `deviceInfo` fields (`tlsMode`, `upid`, `amtEnabledInBIOS`, `meInterfaceVersion`, `dhcpEnabled`, `certHashes`) and add a new `discoveryInfo` struct carrying OS-level fields. The `SyncDeviceInfo` function collects and includes these in the PATCH body.
+
+**Change:** Extend the `syncDeviceInfo` struct to include all new flat fields: the AMT/ME fields (`tlsMode`, `upid`, `amtEnabledInBIOS`, `meInterfaceVersion`, `dhcpEnabled`, `certHashes`) and the OS/platform fields. `rpc amtinfo` already falls back to OS-only data collection when AMT is unavailable on a device — the extended sync payload can therefore carry OS/platform fields even on unactivated devices. The `SyncDeviceInfo` function collects and includes all fields in the PATCH body as flat keys within the `deviceInfo` object.
+
+> **Note:** Console currently drops the `deviceInfo` payload from `rpc amtinfo --sync` without persisting it (see item #5). The Console PATCH wiring fix is a prerequisite for any extended `syncDeviceInfo` fields to be stored.
 
 ---
 
-##### 9. `rpc-go` — Registration payloads — Add LMS flag _(rpc-go — Modify)_
+##### 7. `rpc-go` — Registration payloads — Add LMS flag _(rpc-go — Modify)_
 
 **Feature:** LMS Orchestration (rpc-go#1246)
+
 **Change:** rpc-go detects LMS presence via TCP probe to `localhost:16992` (or `:16993` for AMT 19+ with local TLS) before sending any registration payload. The LMS flag must be added to **both** registration paths:
 
-**Path A — Local activation (`DevicePayload` → Console):** Add `IsLMSAvailable bool json:"isLMSAvailable"` to the `DevicePayload` struct in `internal/device/api.go`. Console receives it via `POST /api/v1/devices` and stores it as `discoveryInfo.lmsInstalled` (see item #1).
+**Path A — Local activation (`DevicePayload` → Console):** Add `IsLMSAvailable bool json:"isLMSAvailable"` to the `DevicePayload` struct in `internal/device/api.go`. Console receives it via `POST /api/v1/devices` and stores it as `deviceInfo.lmsInstalled` (see item #1).
 
-**Path B — Remote activation (`MessagePayload` → RPS):** Extend the `MessagePayload` struct in `internal/rps/message.go` to include `LmsInstalled bool json:"lmsInstalled"`. RPS receives this over WebSocket and must forward it to Console when registering the device (RPS → Console write path).
+**Path B — Remote activation (`MessagePayload` → RPS):** Extend the `MessagePayload` struct in `internal/rps/message.go` to include `LmsInstalled bool json:"lmsInstalled"`. RPS receives this over WebSocket during activation, then POSTs the device record to `${mps_server}/api/v1/devices` — in legacy deployments this is MPS; in Console v3 deployments `mps_server` is reconfigured to point at Console, so the write goes directly to Console. RPS does not need code changes for the routing; only the payload struct needs extending.
 
+### Discovery Procedure Analysis
 
-### Discovery Agent Analysis
+#### 1. Execution Model and Platform Scheduling
 
-#### 1. Service Implementation Technologies
+Discovery data collection is a **one-shot operation** — `rpc amtinfo --sync` runs, collects, reports, and exits. Scheduling, periodic cadence, and reboot persistence are delegated to the OS platform scheduler. No long-running daemon or service harness is required.
 
-A discovery agent must run persistently in the background, survive reboots, and operate without a logged-in user session. The platform-native service mechanisms are:
-
-**Windows**
-
-| Technology | Description | Considerations |
+| Platform | Recommended Mechanism | Notes |
 |---|---|---|
-| Windows Service (SCM) | Registered with the Service Control Manager; starts at boot, restarts on failure, runs as SYSTEM or a dedicated account | Standard approach; well-supported by Go (`golang.org/x/sys/windows/svc`) and by frameworks such as `kardianos/service` |
-| Task Scheduler | Periodic task triggered on schedule or at login | Simpler to deploy but less reliable; no automatic restart on failure |
-| COM Out-of-Process Server | Background activation through COM | High complexity; not appropriate for a device agent |
+| Windows | **Task Scheduler** (XML task via `schtasks`) | Runs as SYSTEM; triggers at system startup + repeating interval; survives reboots; no SCM service registration required |
+| Linux | **systemd timer** (`.timer` + `Type=oneshot` `.service` unit pair) | Standard on Ubuntu 18.04+; `OnBootSec` + `OnUnitActiveSec` for boot + interval; integrates with `journald` for log capture |
+| Linux (fallback) | cron | Adequate for basic periodic execution; add `@reboot` entry for boot-time start |
 
-**Recommended for Windows:** Windows Service via the `kardianos/service` library, which provides a single cross-platform service registration API.
-
-**Ubuntu / Linux**
-
-| Technology | Description | Considerations |
-|---|---|---|
-| systemd unit (`.service`) | Standard on Ubuntu 18.04+; `Type=simple` or `Type=notify`; supports `Restart=on-failure` and `WantedBy=multi-user.target` | Preferred; fully scriptable; integrates with `journald` for logging |
-| SysV init script | Legacy `/etc/init.d/` scripts | Only needed for very old distributions; Ubuntu ships systemd by default |
-| cron / at | Scheduled execution | Periodic only; cannot run continuously; no failure recovery |
-| Docker container | Containerised agent with `--restart=always` | Adds a Docker dependency; suitable for server deployments, not typical AMT-capable end devices |
-
-**Recommended for Linux:** systemd service unit, distributed as a `.service` file alongside the binary.
+A Windows SCM service or a continuous `Type=notify` systemd unit would both require an in-process sleep loop and a service harness library (`kardianos/service`) solely to replicate what the OS scheduler already provides natively. Task Scheduler and systemd timers also produce cleaner failure logs (each run is a distinct journal / Event Log entry) and allow the binary to be updated without a service stop/start cycle.
 
 ---
 
-#### 2. Discovery Agent Architecture — Approaches
+#### 2. Discovery Agent — Approaches
 
-Two architectural approaches are feasible. Both are written in Go (consistent with rpc-go) and produce a standalone binary.
+Three approaches are feasible. All produce or reuse a Go binary consistent with rpc-go.
 
-##### Approach A — Standalone Go Agent (separate binary, shells out to the `rpc` binary)
+##### Approach A — Standalone `rpc-discovery` binary (separate new repository)
 
-A new, dedicated binary — e.g. `rpc-discovery` — that runs as a long-lived service. Rather than importing rpc-go packages as a library, it invokes the `rpc` binary as a subprocess to perform AMT data collection and device sync, and handles only the service harness, scheduling loop, and OS-level collection itself.
+A new dedicated binary (`rpc-discovery`) published from a new repository, running as a long-lived service and shelling out to the `rpc` binary for AMT data collection.
 
 ```
-rpc-discovery (new binary)
+rpc-discovery (new binary, new repo)
   ├── service harness (kardianos/service)
-  ├── scheduler (periodic scan interval)
-  ├── AMT collector   → shells out: rpc amtinfo --all --json
-  │                                 rpc amtinfo --sync --url <console>/api/v1/devices
-  ├── OS collector    (new Go code: LMS probe, OS details, adapters, monitor)
-  └── Console reporter → shells out or direct HTTP:
-                         POST <console>/api/v1/devices/discovery  (discoveryInfo payload)
+  ├── in-process scheduler (sleep loop)
+  ├── AMT collector   → subprocess: rpc amtinfo --all --json
+  └── Console reporter → PATCH <console>/api/v1/devices
 ```
-
-The agent locates the `rpc` binary either alongside itself in the same directory (co-deployed) or via a configurable path in `agent-config.yaml`.
 
 | Pros | Cons |
 |---|---|
-| No rpc-go package imports — no build-time coupling or circular dependency risk | Requires the `rpc` binary to be present on the device alongside `rpc-discovery` |
-| The `rpc` binary can be updated independently without rebuilding the agent | Subprocess invocation adds process-spawn overhead per scan cycle |
-| DLL consumers of rpc-go are completely unaffected | Parsing JSON output of `rpc amtinfo --json` creates a soft API contract that can break on rpc-go output changes |
-| Service harness, scheduling, and OS collection are fully self-contained | Two binaries to deploy and keep in sync on the end device |
-| Versioned independently from rpc-go | Error handling across process boundaries is more complex |
+| Independent versioning from rpc-go | New repository duplicates rpc-go's existing CI, cross-compile matrix, GitHub Releases pipeline, SECURITY.md, CONTRIBUTING.md, and governance setup |
+| Clean separation of concerns | Two binaries must be co-deployed and kept in version-sync on every device |
+| | JSON output of `rpc amtinfo --json` becomes a soft API between two binaries — silent breakage risk on rpc-go output changes |
+| | Subprocess invocation adds process-spawn overhead per scan cycle |
+| | The OS scheduler already handles scheduling — the service harness adds complexity for no gain |
 
-##### Approach B — Extend rpc-go to run as an agent (`rpc agent` subcommand)
+**Not recommended.** rpc-go already cross-compiles for all target platforms, has GitHub Actions CI, and ships via GitHub Releases. A new repository duplicates all of that plus governance overhead. Extending `rpc amtinfo --sync` directly (Approach C) eliminates the subprocess model and the second artifact entirely.
 
-Add an `agent` subcommand to the existing `rpc` binary. When invoked as `rpc agent --start`, the process forks into the background (or registers itself as a service) and begins periodic discovery reporting.
+##### Approach B — Long-running daemon (`rpc agent` subcommand)
+
+Add an `agent` subcommand to the existing `rpc` binary. When invoked as `rpc agent start`, the process registers as a Windows SCM service or systemd unit and runs continuously, waking on a configured interval.
 
 ```
-rpc agent start  →  installs and starts the service
+rpc agent start  →  installs and starts the persistent service
 rpc agent stop   →  stops the service
 rpc agent status →  reports current state
 ```
 
 | Pros | Cons |
 |---|---|
-| Single binary to distribute — consistent with current `rpc.exe` packaging | `rpc.exe` is already used as a DLL (via `go build -buildmode=c-shared`); a service harness in the same binary adds complexity to the DLL surface |
-| Authentication, Console URL, and profile config are shared with existing flags | Running as a long-lived Windows Service requires the binary to handle SCM control signals, which conflicts with the current short-lived CLI lifecycle |
-| Reuses all existing internal packages directly — no factoring needed | Agent start/stop/status commands add scope to an already large binary |
-| One fewer artifact to manage in CI/CD | Versioning the agent and the CLI together may create undesirable coupling |
-| | Interactive `rpc` commands and the background agent would share the same process namespace if launched from the same binary instance |
+| Single binary to distribute — no new artifact | A persistent process requires an in-process sleep loop and service signal handling (SCM `SERVICE_CONTROL_STOP`, etc.) for the sole purpose of scheduling a periodic action that the OS scheduler already provides natively |
+| Self-contained — no OS scheduler configuration required | Updating the binary requires stopping and restarting the service |
+| | Harder to inspect and control via standard IT tooling compared to a Task Scheduler task or systemd timer |
+
+> **Note:** the CLI-vs-DLL concern raised in earlier drafts does not apply. The `rpc` CLI binary and the `c-shared` library are already separate build artifacts from separate source entry points; an `agent` subcommand in the CLI binary has no impact on the DLL surface.
+
+**Not selected for v1.** The OS scheduler provides all required capabilities (boot-time start, periodic interval, SYSTEM account, restart on failure, log capture) with zero in-process logic. A persistent daemon can be reconsidered if requirements emerge that the OS scheduler cannot satisfy (e.g. real-time streaming, sub-minute intervals, or complex retry queuing).
+
+##### Approach C — Extend `rpc amtinfo --sync` + OS Scheduler _(Recommended)_
+
+Extend the existing `rpc amtinfo --sync` command in rpc-go to also collect OS/platform fields (LMS probe, OS details, CPU, adapters, monitor detection). The binary runs once and exits; the OS scheduler provides the periodic cadence.
+
+```
+rpc amtinfo --sync --url <console>/api/v1/devices
+  ├── AMT collection  (existing: WSMAN via MEI/LME or network)
+  ├── OS collection   (new: LMS probe, OS name/version, CPU, adapters, monitor)
+  ├── PATCH /api/v1/devices  (update existing device — returns 404 if unknown)
+  └── POST  /api/v1/devices  (on 404 of PATH: create minimal "discovered" record, then re-PATCH)
+```
+
+| Pros | Cons |
+|---|---|
+| No new binary, no new repository, no new CI pipeline | `rpc amtinfo --sync` gains OS-collection responsibilities beyond its current AMT-only scope |
+| Leverages existing rpc-go cross-compile matrix (Windows / Linux / macOS, amd64 / arm64) and release pipeline | OS-level collection (LMS probe, monitor detection) requires platform-specific Go code in rpc-go |
+| Single binary already deployed on managed devices today | Non-vPro devices have no GUID — requires a fallback identification strategy (see Open Design Questions) |
+| OS scheduler handles retry, reboot persistence, and interval with zero in-process logic | |
+| No service harness dependency — `kardianos/service` not required | |
+| Binary can be updated by replacing the file; no service stop/start cycle needed | |
+| CLI and `c-shared` builds are already separate artifacts — no build conflict | |
+
+`rpc amtinfo` already falls back to OS-only data collection when AMT is unavailable, so the same binary works on non-vPro and pre-activation devices.
 
 ##### Recommendation
 
-**Approach A (standalone agent)** is preferred for production use. The DLL usage of rpc-go (`buildmode=c-shared`) makes embedding a persistent service harness in the same binary architecturally risky. Because `rpc-discovery` shells out to the `rpc` binary as a subprocess rather than importing rpc-go packages, there is no build-time coupling — both binaries are simply co-deployed on the device.
-
-As a short-term option for prototyping, Approach B is acceptable if the DLL build target is excluded from the agent subcommand (i.e. the `agent` command is compiled out of the shared library variant).
+**Approach C** — extend `rpc amtinfo --sync` + OS scheduler. No new binary. No service harness. rpc-go already provides CI, cross-compile, governance, and a release pipeline. The OS scheduler provides native scheduling, reboot persistence, and failure logging. See [Open Design Questions](#open-design-questions) for unresolved questions that must be answered before implementation.
 
 ---
 
-#### 3. Agent Distribution and Bootstrap
+#### 3. Discovery Procedures Setup
 
-A key deployment challenge is getting the discovery agent binary — and the credentials it needs to report back to Console — onto each managed or to-be-managed device without manual steps.
-
-##### Proposed Distribution Model: Console-hosted agent download API
-
-Console exposes two endpoints that an operator (or an IT automation tool) calls in sequence: one to obtain the platform-appropriate agent binary and one to download a pre-populated configuration file containing Console credentials. Both steps are authenticated; the operator deploys the binary and config together onto the device.
-
-**New Console endpoints:**
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/api/v1/discovery/agent?platform=windows\|linux` | Issues an HTTP 302 redirect to the GitHub Releases download URL for the configured `rpc-discovery` release version and requested platform |
-| `GET` | `/api/v1/discovery/agent/config` | Returns a signed `agent-config.yaml` (YAML) containing the Console URL, a scoped API token, and the reporting interval — generated per request for the authenticated operator |
+No new Console endpoints are needed for agent distribution. Operators obtain the `rpc` binary from the existing rpc-go GitHub Releases channel and register the OS scheduler task directly, embedding the Console URL and a scoped JWT as command arguments or environment variables.
 
 **Bootstrap flow:**
 
 ```mermaid
 sequenceDiagram
     actor Operator
-    participant Console
-    participant GHRelease as GitHub Releases
+    participant GHRelease as GitHub Releases (rpc-go)
     participant Device as Target Device
-    participant Agent as rpc-discovery (service)
+    participant Console
+    participant Scheduler as OS Scheduler
 
-    Operator->>Console: Authenticate (browser or CLI)
-    Console-->>Operator: Session established
+    Operator->>GHRelease: Download rpc binary for platform
+    GHRelease-->>Operator: rpc binary (application/octet-stream)
 
-    Operator->>Console: GET /api/v1/discovery/agent?platform=windows|linux
-    Console-->>Operator: 302 redirect → GitHub Releases asset URL
-    Operator->>GHRelease: Follow redirect
-    GHRelease-->>Operator: rpc-discovery binary (application/octet-stream)
+    Note over Operator: Generate scoped JWT via POST /api/v1/authorize
+    Operator->>Console: POST /api/v1/authorize
+    Console-->>Operator: Bearer JWT
 
-    Operator->>Console: GET /api/v1/discovery/agent/config
-    Console-->>Operator: agent-config.yaml (Console URL, scoped JWT, interval)
+    Operator->>Device: Deploy rpc binary
 
-    Operator->>Device: Deploy binary and config file
+    Note over Device: Register OS scheduler task with Console URL + JWT embedded
 
-    Note over Device: Windows: rpc-discovery install && rpc-discovery start<br/>Linux:   systemctl enable --now rpc-discovery
-
-    Device->>Agent: Service starts on boot
-
-    loop Every reportInterval seconds
-        Agent->>Device: subprocess: rpc amtinfo --all --json
-        Device-->>Agent: AMT JSON data
-        Agent->>Device: OS collection (LMS probe, adapters, OS details)
-        Device-->>Agent: OS data
-        Agent->>Console: POST /api/v1/devices/discovery (Bearer JWT)
-        Console-->>Agent: 200 OK
+    loop Every scheduled interval (default: 1 hour)
+        Scheduler->>Device: rpc amtinfo --sync --url <console>/api/v1/devices --token <JWT>
+        Device-->>Console: PATCH /api/v1/devices (Bearer JWT)
+        alt Device exists
+        Console-->>Device: 200 OK
+        else Device unknown (404)
+        Device->>Console: POST /api/v1/devices (minimal discovered record)
+        Console-->>Device: 201 Created
+        Device->>Console: PATCH /api/v1/devices (deviceInfo payload)
+        Console-->>Device: 200 OK
+        end
+        Device-->>Scheduler: exit 0
     end
 ```
 
-**Configuration file (`agent-config.yaml`) structure:**
+**Windows — Task Scheduler (runs as SYSTEM with highest privileges):**
 
-```yaml
-consoleURL: https://console.example.com
-token: <scoped-JWT>          # Console issues a long-lived discovery-scoped token
-reportInterval: 3600         # seconds between scan cycles
-skipCertCheck: false
+Save the following as `rpc-amtinfo-sync.xml`, then import it with:
+```cmd
+schtasks /create /xml rpc-amtinfo-sync.xml /tn "DMT\rpc amtinfo sync"
 ```
+
+```xml
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <BootTrigger>
+      <Delay>PT5M</Delay>
+      <Enabled>true</Enabled>
+    </BootTrigger>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT1H</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>S-1-5-18</UserId>  <!-- SYSTEM account -->
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+  </Settings>
+  <Actions>
+    <Exec>
+      <Command>C:\Program Files\rpc\rpc.exe</Command>
+      <Arguments>amtinfo --sync --url https://console.example.com/api/v1/devices --token &lt;scoped-JWT&gt;</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+```
+
+> **Why SYSTEM?** The MEI/HECI driver on Windows restricts device access to elevated processes. Running as SYSTEM (or a member of the local Administrators group) is required to open the Intel MEI device handle that `rpc` uses to query the AMT UUID and ME firmware version.
+
+**Linux — systemd timer (runs as root):**
+
+```bash
+# /etc/systemd/system/rpc-amtinfo-sync.service
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/bin/rpc amtinfo --sync --url https://console.example.com/api/v1/devices --token <scoped-JWT>
+
+# /etc/systemd/system/rpc-amtinfo-sync.timer
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+[Install]
+WantedBy=timers.target
+```
+
+> **Why root?** `/dev/mei0` is owned by `root:mei` with mode `0660`. The `rpc` binary must either run as root or the service user must be a member of the `mei` group. Running as root is the most portable choice across distributions; operators who prefer least-privilege can set `User=rpc-agent` and add that user to the `mei` group instead.
+
+The reporting interval is set in the scheduler task itself, keeping it adjustable via standard IT tooling (GPO, Ansible, MDM) with no Console API involvement.
 
 **Security considerations:**
 
-- The token issued in the config file should be scoped to the `discovery:write` permission only — it cannot manage devices or read credentials.
+- The JWT should be scoped to the `discovery:write` permission only — it cannot manage devices or read credentials.
 - Console should support token revocation per device or per batch to allow decommissioning agents without rotating the global credential.
-- The binary served from `/api/v1/discovery/agent` is the official GitHub Releases artifact (checksummed and optionally code-signed); Console stores only the configured release version string and constructs the redirect URL from it — no binary is stored in Console itself.
-- The config download endpoint (`/api/v1/discovery/agent/config`) requires authentication so that only authorised operators can generate agent credentials.
-
-**Alternative delivery mechanisms** (for environments without direct Console access from end devices):
-
-- Agent config can be baked into a GPO/MDM deployment package alongside the binary (using the standalone `/api/v1/discovery/agent/config` endpoint to generate credentials).
-- For air-gapped environments, the binary and a manually populated `agent-config.yaml` can be distributed together via standard software deployment tooling (SCCM, Ansible, etc.).
+- For air-gapped or no-internet environments, the binary and a pre-populated scheduler task can be distributed via standard software deployment tooling (SCCM, Ansible, GPO, MDM).
 
 ---
+
+### Open Design Questions
+
+All questions resolved. Decisions are recorded in the [ADR § 3](./ADR-discovery#3-discovery-agent-architecture).
+
+#### Non-vPro Device Identification
+
+**Resolved: use the SMBIOS System UUID as fallback when HECI is unavailable.**
+
+**How rpc-go currently reads the UUID:** `rpc amtinfo` calls `pthi.Command.GetUUID()`, which sends a `GET_UUID_REQUEST` over the HECI interface (`/dev/mei0` on Linux, Intel MEI kernel driver on Windows) directly to the ME firmware. The ME firmware returns the 16-byte SMBIOS System UUID. This path is gated on `heciAvailable` — if the MEI driver is not loaded or the device has no AMT/ME, the UUID field is left empty in `InfoResult` and `SyncDeviceInfo` sends an empty GUID.
+
+**For non-vPro or pre-AMT devices** (HECI unavailable), a SMBIOS fallback is needed. The SMBIOS System UUID is the same value the ME returns over HECI — both ultimately read from the BIOS DMI table — so the keys will match if the device is later activated.
+
+**Go package for the SMBIOS fallback:** [`github.com/digitalocean/go-smbios`](https://github.com/digitalocean/go-smbios) reads the SMBIOS tables in pure Go on both platforms with no subprocess or admin rights:
+
+| Platform | Underlying mechanism |
+|---|---|
+| Linux | Reads `/sys/firmware/dmi/tables/` (kernel-exported, no root required on Linux 4.0+) |
+| Windows | Calls `GetSystemFirmwareTable("RSMB", ...)` Win32 API (available to unprivileged processes) |
+
+> **Note:** `github.com/digitalocean/go-smbios` is **not** currently in rpc-go's `go.mod`. Adding it is a new dependency for the non-vPro fallback path.
+
+**Proposed fallback logic in `GetAMTInfo`:**
+
+```go
+// Existing path — HECI/PTHI:
+if s.heciAvailable {
+    uuid, err := s.amtCommand.GetUUID()
+    // ...
+    result.UUID = uuid
+}
+
+// New fallback — SMBIOS (non-vPro / HECI unavailable):
+if result.UUID == "" {
+    uuid, err := readSMBIOSSystemUUID() // new helper, uses go-smbios
+    if err != nil {
+        log.Warn("SMBIOS UUID not available, falling back to hostname: ", err)
+        result.UUID = "" // hostname fallback handled in SyncDeviceInfo
+    } else {
+        result.UUID = uuid
+    }
+}
+```
+
+The SMBIOS Type 1 structure at byte offset `0x08` holds the 16-byte UUID, formatted as a standard RFC 4122 string.
+
+**Why this is the right key:**
+
+- **Same value as AMT GUID.** Both the PTHI path and the SMBIOS path return the same OEM-assigned UUID from the BIOS DMI table. If HECI is later enabled or the device is activated, the record matches automatically.
+- **Globally unique.** Assigned by the OEM; stable across reboots and OS reinstalls.
+- **No composite-key complexity.** Console's upsert key remains a single UUID field regardless of how it was read.
+
+If the SMBIOS table is not accessible (e.g. some hypervisors with no DMI passthrough), `SyncDeviceInfo` falls back to hostname as a last resort and logs a warning — uniqueness is not guaranteed in that case.
+
+**No Console API change is required.** The existing GUID field in the `PATCH /api/v1/devices` payload is populated with the SMBIOS UUID for non-AMT devices; Console does not need to distinguish the source.
+
+#### Run-Once vs Scheduled Execution Semantics
+
+**Resolved: rpc-go ships sample OS scheduler config files at a 1-hour default interval.**
+
+rpc-go releases include a sample `.task.xml` (Windows Task Scheduler) and `.timer` + `.service` unit pair (Linux) defaulting to a 1-hour repeat. Operators override the interval in their own tooling (GPO, Ansible, MDM) without touching the agent config file.
+
+#### Console Unreachability
+
+**Resolved: exit non-zero and let the OS scheduler retry on the next cycle.**
+
+A one-cycle data gap is acceptable for v1. No local spool file — avoids local state management and stale-data edge cases. `rpc amtinfo --sync` logs the failure and exits with a non-zero code; the OS scheduler provides native retry semantics.
+
+#### Offline / No-Console Mode
+
+**Resolved: not supported in v1. `consoleURL` is required.**
+
+The binary exits with a non-zero code if `consoleURL` is missing or unreachable. A future `--output` flag can add local JSON output without Console when needed — that is a v2 concern.
 
 
