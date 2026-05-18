@@ -44,7 +44,7 @@ LMS state from rpc-go#1246 is stored as `deviceInfo.lmsInstalled`. Partial write
 
 ### 2. API Changes
 
-Seven API changes are required across Console and rpc-go:
+Six API changes are required across Console and rpc-go:
 
 | # | Endpoint | Service | Change |
 |---|---|---|---|
@@ -54,7 +54,6 @@ Seven API changes are required across Console and rpc-go:
 | 4 | `GET /api/v1/devices/export` | Console | **New** — CSV/JSON export |
 | 5 | `PATCH /api/v1/devices` | Console + MPS | Extend `deviceInfo` with new flat fields |
 | 6 | `rpc amtinfo --sync` payload | rpc-go | Extend `syncDeviceInfo` with new flat fields; `rpc amtinfo` already falls back to OS-only data when AMT is unavailable; **add 404→POST fallback: on `404` from `PATCH`, call `POST /api/v1/devices` to create a minimal `connectionStatus=discovered` record, then re-issue the `PATCH`** |
-| 7 | Registration payloads | rpc-go | Add `IsLMSAvailable` to `DevicePayload`; add `LmsInstalled` to `MessagePayload` |
 
 ### 3. Discovery Procedures Setup
 
