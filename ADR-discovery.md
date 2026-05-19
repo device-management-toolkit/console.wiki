@@ -1,6 +1,6 @@
 # ADR: DMT Device Discovery & Observability
 
-## Status: Proposed
+## Status: Accepted
 
 ## Context
 
@@ -92,7 +92,7 @@ Operators obtain the `rpc` binary from the existing rpc-go GitHub Releases chann
 
 **Linux — systemd timer** pairs a `Type=oneshot` service unit with a `.timer` unit (`OnBootSec=5min`, `OnUnitActiveSec=1h`). Sample unit files are shipped alongside the binary. The service runs as root (or a user in the `mei` group) for the same MEI access reason.
 
-Full setup and validation procedures are documented in the [DMT documentation](../sudhirpola/dmt/discovery-service/).
+Full setup and validation procedures shall be documented in the [DMT documentation](<https://github.com/device-management-toolkit/docs>).
 
 ## Alternatives Considered
 
@@ -121,6 +121,25 @@ Add an `agent` subcommand to the existing `rpc` binary. When invoked as `rpc age
 **Cons:** a persistent process requires an in-process sleep loop and service signal handling (SCM `SERVICE_CONTROL_STOP`, etc.) for the sole purpose of scheduling a periodic action that the OS scheduler already provides natively. Updating the binary requires a service stop/start cycle. Harder to inspect and control via standard IT tooling compared to a Task Scheduler task or systemd timer.
 
 **Not selected for v1.** OS scheduler delegation is simpler and equally capable. A persistent daemon can be revisited if requirements emerge that the OS scheduler cannot satisfy (e.g. real-time streaming, sub-minute intervals, or complex retry queuing).
+
+### Alternative 4 — Dedicated `rpc discovery` command
+
+Add a new top-level `discovery` verb to the existing `rpc` binary. When invoked as `rpc discovery --url <console>/api/v1/devices`, the command collects AMT/ME and OS platform data from the local system and pushes the result to Console via a `PATCH /api/v1/devices` request (with a `POST` fallback for unknown devices), then exits.
+
+**Pros:**
+
+- Clear, self-describing intent — operators and IT scripts can invoke `rpc discovery` without knowing the `--sync` flag on `amtinfo`.
+- A dedicated verb makes the CLI surface discoverable and allows independent flag evolution (e.g. `--output json`, `--dry-run`, future scoping flags) without touching the `amtinfo` command contract.
+- Separates "report AMT info to the user" (`amtinfo`) from "push device data to Console" (`discovery`), aligning each command with a single responsibility.
+- Easier to target with its own Kong `Validate()` hook and test coverage without affecting existing `amtinfo` tests.
+
+**Cons:**
+
+- Introduces a second entry point for what is effectively the same data-collection and sync logic already implemented (or planned) in `rpc amtinfo --sync`; the underlying `SyncDeviceInfo` code path would be duplicated or refactored into a shared helper.
+- Increases the CLI surface area and documentation burden — operators familiar with `amtinfo --sync` would need to learn a new command.
+- No capability difference from `rpc amtinfo --sync` in v1 scope — the same WSMAN calls, the same OS probes, and the same `PATCH`/`POST` write path are required regardless of which verb is used.
+
+**Rejected.** The same discovery and sync functionality is fully achievable through the existing `rpc amtinfo --sync` command extension decided in this ADR. Adding a parallel `discovery` verb at this stage would duplicate implementation without providing new capability. This option can be revisited in a future iteration if the `amtinfo` and discovery concerns diverge (e.g. a headless-only mode, dedicated scheduling flags, or streaming requirements that do not fit the `amtinfo` contract).
 
 ## Consequences
 
