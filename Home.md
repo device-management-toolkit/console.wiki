@@ -18,3 +18,7 @@ Developer Guides
 ---
 - [[API Documentation to Console]]
 - [[OCR PBA EFI Setup and Signing Guide]]
+- Redfish
+  - [[Redfish Support in DMT Console|redfish]]
+  - [[DMT Console Redfish User Guide|redfish-user-guide]]
+  - [[DMTF Standards Compliance Tools]]
