@@ -176,7 +176,7 @@ the caller holds an admin credential.
 
 ---
 
-## 5. Key files (PR #921)
+## 5. Key files
 
 | Concern | File |
 |---------|------|
