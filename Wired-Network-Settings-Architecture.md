@@ -160,7 +160,7 @@ Other flows:
   Implemented`) rather than silently ignoring them, keeping behavior
   unambiguous.
 
-## 5. Key files
+## 4. Key files
 
 | Area | File |
 | --- | --- |
