@@ -17,8 +17,10 @@ flowchart LR
         ConsoleAPI --> UseCase[Devices Use Case]
         UseCase --> WSMAN[wsman.Management adapter]
     end
-    WSMAN -->|SOAP / XML over HTTPS| Device[(Intel® AMT Device)]
-    Device --> EthPort[AMT_EthernetPortSettings]
+    WSMAN -->|SOAP / XML over HTTPS| EthPort
+    subgraph Device[Intel® AMT Device]
+        EthPort[AMT_EthernetPortSettings]
+    end
 ```
 
 AMT SDK in use: `github.com/device-management-toolkit/go-wsman-messages/v2`
