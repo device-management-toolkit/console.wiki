@@ -19,7 +19,7 @@ device.
 
 ```mermaid
 flowchart LR
-    Client[REST client] -->|GET / POST localProfileSync/:guid<br/>GET / POST uefiProfileSync/:guid| ConsoleAPI[Console REST API]
+    Client[REST client] -->|GET / POST profileSync/:guid| ConsoleAPI[Console REST API]
     subgraph Console
         ConsoleAPI --> UseCase[Devices Use Case]
         UseCase --> WSMAN[wsman.Management adapter]
@@ -36,7 +36,7 @@ flowchart LR
 
 ### 2.1 User-facing API (north-bound)
 
-Console exposes four endpoints for this feature, paired GET/POST per sync target.
+Console exposes 2 endpoints for this feature, GET/POST.
 - REST/JSON endpoints:
 [internal/controller/httpapi/v1/devicemanagement.go](../internal/controller/httpapi/v1/devicemanagement.go)
 - handlers:
@@ -46,21 +46,18 @@ Console exposes four endpoints for this feature, paired GET/POST per sync target
 
 | Method | Path | Payload | Handler | Success response |
 | --- | --- | --- | --- | --- |
-| GET | /api/v1/amt/networkSettings/wireless/localProfileSync/:guid | N/A | getWirelessLocalProfileSync | 200 OK + `{ "enabled": bool }` |
-| POST | /api/v1/amt/networkSettings/wireless/localProfileSync/:guid | WirelessProfileSyncRequest | putWirelessLocalProfileSync | 200 OK + `{ "enabled": bool }` |
-| GET | /api/v1/amt/networkSettings/wireless/uefiProfileSync/:guid | N/A | getWirelessUEFIProfileSync | 200 OK + `{ "enabled": bool }` |
-| POST | /api/v1/amt/networkSettings/wireless/uefiProfileSync/:guid | WirelessProfileSyncRequest | putWirelessUEFIProfileSync | 200 OK + `{ "enabled": bool }` |
+| GET | /api/v1/amt/networkSettings/wireless/profileSync/:guid | N/A | getWirelessProfileSync | 200 OK + `{ "localProfileSync": bool , "uefiProfileSync": bool, "uefiProfileSyncSupported": bool}` |
+| POST | /api/v1/amt/networkSettings/wireless/profileSync/:guid | WirelessProfileSyncRequest | setWirelessProfileSync | 200 OK + `{ "localProfileSync": bool , "uefiProfileSync": bool, "uefiProfileSyncSupported": bool}` |
 
-`WirelessProfileSyncRequest` / `WirelessProfileSyncResponse` fields:
+`WirelessProfileSyncRequest` fields:
 
 | Field (JSON) | Type | Binding tag | Validation note |
 | --- | --- | --- | --- |
-| `enabled` (request) | `*bool` | `required` | Mandatory. A custom `UnmarshalJSON` rejects a missing or null `enabled` with `ErrProfileSyncEnabledRequired`, returned as `400 Bad Request`. |
-| `enabled` (response) | `bool` | — | The effective state after the operation, re-read from the device. |
+| `localProfileSync` | `*bool` | N/A | N/A |
+| `uefiProfileSync` | `*bool` | N/A | N/A |
 
 The request type carries a pointer (`*bool`) so Console can distinguish "field
-absent" from `false`. The `BoolValue()` helper safely dereferences it (returns
-`false` when nil) before passing the desired state into the use case.
+absent" from `false`.
 
 ### 2.2 Device interface (south-bound) — Intel AMT SDK
 
@@ -89,13 +86,13 @@ clobbered.
 | `RequestedState`, `EnabledState`, `HealthState`, `ElementName` | Copied from current settings |
 | `SystemCreationClassName`, `SystemName`, `CreationClassName`, `Name` | Copied from current settings |
 | `LastConnectedSsidUnderMeControl`, `NoHostCsmeSoftwarePolicy` | Copied from current settings |
-| `LocalProfileSynchronizationEnabled` | Local-sync flow → resolved sync state; UEFI flow → copied from current settings |
-| `UEFIWiFiProfileShareEnabled` | UEFI flow → resolved effective state; local-sync flow → copied from current settings |
+| `LocalProfileSynchronizationEnabled` | resolved from `localProfileSync` |
+| `UEFIWiFiProfileShareEnabled` | resolved from `uefiProfileSync` |
 
 The local sync field is an enum, not a boolean. The use case maps between the
 REST boolean and the SDK enum:
 
-| Console boolean | `LocalProfileSynchronizationEnabled` enum |
+| `localProfileSync` | `LocalProfileSynchronizationEnabled` enum |
 | --- | --- |
 | `true` | `LocalUserProfileSynchronizationEnabled` (1) |
 | `false` | `LocalSyncDisabled` (0) |
@@ -108,15 +105,15 @@ state equals `LocalUserProfileSynchronizationEnabled`). The UEFI field
 
 Implemented in
 [internal/usecase/devices/wifiprofilesync.go](../internal/usecase/devices/wifiprofilesync.go).
-All four use-case methods begin the same way: `setupWirelessProfileManagement`
+All 2 use-case methods begin the same way: `setupWirelessProfileManagement`
 (shared with WiFi profile management) loads the device by GUID and opens a WSMAN
 client, then `GetWiFiPorts()` asserts the device actually has a WiFi interface —
 returning `ErrNoWiFiPort` (→ `404 Not Found`) otherwise — before any
 configuration read or write.
 
-GET flow — `GetWirelessLocalProfileSync` / `GetWirelessUEFIProfileSync` read the
-  current `WiFiPortConfigurationService` and project out the single relevant
-  field:
+GET flow — `GetWirelessProfileSync` read the
+  current `WiFiPortConfigurationService` and project out the relevant
+  fields:
 
 ```mermaid
 sequenceDiagram
@@ -126,8 +123,8 @@ sequenceDiagram
     participant W as wsman.Management
     participant D as AMT Device
 
-    C->>API: GET localProfileSync/:guid (or uefiProfileSync)
-    API->>UC: GetWirelessLocalProfileSync(guid)
+    C->>API: GET profileSync/:guid
+    API->>UC: GetWirelessProfileSync(guid)
     UC->>W: setup client + GetWiFiPorts()
     W->>D: Enumerate + Pull CIM_WiFiPort
     alt no WiFi interface
@@ -138,12 +135,16 @@ sequenceDiagram
         UC->>W: GetWiFiPortConfigurationService()
         W->>D: AMT_WiFiPortConfigurationService.Get
         D-->>W: service state
-        UC-->>API: enabled (bool)
-        API-->>C: 200 OK + { "enabled": bool }
+        UC->>W: GetPowerCapabilities()
+        W->>D: AMT_BootCapabilities
+        D-->>W: UEFIWiFiCoExistenceAndProfileShare
+        UC->>UC: buildProfileSyncResponse
+        UC-->>API: dto.WirelessProfileSyncResponse
+        API-->>C: 200 OK + { "localProfileSync": bool,<br/>"uefiProfileSync": bool,<br/>"uefiProfileSyncSupported": bool }
     end
 ```
 
-POST flow (local sync) — `PutWirelessLocalProfileSync` reads current state,
+POST flow — `SetWirelessProfileSync` reads current state,
   compares it to the requested value, and **only issues a `Put` when they
   differ** (read-before-write). When no change is needed it returns the current
   value without touching the device:
@@ -156,79 +157,38 @@ sequenceDiagram
     participant W as wsman.Management
     participant D as AMT Device
 
-    C->>API: POST localProfileSync/:guid { "enabled": true }
-    API->>UC: PutWirelessLocalProfileSync(guid, true)
+    C->>API: POST profileSync/:guid<br/>{ "localProfileSync": true,<br/>"uefiProfileSync": false }
+    API->>UC: SetWirelessProfileSync(guid, true)
     UC->>W: setup client + GetWiFiPorts()
-    UC->>W: GetWiFiPortConfigurationService()
-    W->>D: AMT_WiFiPortConfigurationService.Get
-    D-->>W: current state
-    UC->>UC: map bool -> LocalProfileSynchronizationEnabled enum
-    alt current == requested
-        UC-->>API: current value (no write)
-    else current != requested
-        UC->>UC: buildWiFiPortConfigRequest(current, newSync, current UEFI)
-        UC->>W: PutWiFiPortConfigurationService(req)
-        W->>D: AMT_WiFiPortConfigurationService.Put
-        D-->>W: updated state
-        UC-->>API: updated value
-    end
-    API-->>C: 200 OK + { "enabled": bool }
-```
-
-POST flow (UEFI sync) — `PutWirelessUEFIProfileSync` adds a capability gate.
-  When the caller requests **enable**, the use case reads
-  `GetPowerCapabilities()` and uses the device's
-  `UEFIWiFiCoExistenceAndProfileShare` capability as the *effective* target. On
-  hardware that does not support pre-boot WiFi sharing this capability is
-  `false`, so an enable request resolves to `false` and no write occurs —
-  unsupported hardware can never be turned on. Disable requests skip the
-  capability read:
-
-```mermaid
-sequenceDiagram
-    participant C as REST client
-    participant API as Console API
-    participant UC as Devices Use Case
-    participant W as wsman.Management
-    participant D as AMT Device
-
-    C->>API: POST uefiProfileSync/:guid { "enabled": true }
-    API->>UC: PutWirelessUEFIProfileSync(guid, true)
-    UC->>W: setup client + GetWiFiPorts()
-    UC->>W: GetWiFiPortConfigurationService()
-    W->>D: AMT_WiFiPortConfigurationService.Get
-    D-->>W: current state
-    opt enable requested
+    W->>D: Enumerate + Pull CIM_WiFiPort
+    alt no WiFi interface
+        W-->>UC: ErrNoWiFiPort
+        UC-->>API: ErrNoWiFiPort
+        API-->>C: 404 Not Found
+    else WiFi interface present
+        UC->>W: GetWiFiPortConfigurationService()
+        W->>D: AMT_WiFiPortConfigurationService.Get
+        D-->>W: current state
         UC->>W: GetPowerCapabilities()
         W->>D: AMT_BootCapabilities
         D-->>W: UEFIWiFiCoExistenceAndProfileShare
-        UC->>UC: effective = capability value
+        alt current == requested
+            UC->>UC: buildProfileSyncResponse(current, uefiSupported)
+            UC-->>API: current value (no write)
+        else current != requested
+            UC->>UC: buildWiFiPortConfigRequest(current, localSyncState, uefiSyncState)
+            UC->>W: PutWiFiPortConfigurationService(req)
+            W->>D: AMT_WiFiPortConfigurationService.Put
+            D-->>W: updated state
+            UC->>UC: buildProfileSyncResponse(updatedResponse, uefiSupported)
+            UC-->>API: updated value
+        end
+    API-->>C: 200 OK + { "localProfileSync": true,<br/>"uefiProfileSync": false,<br/>"uefiProfileSyncSupported": true }
     end
-    alt current == effective
-        UC-->>API: current value (no write)
-    else current != effective
-        UC->>UC: buildWiFiPortConfigRequest(current, current sync, effective UEFI)
-        UC->>W: PutWiFiPortConfigurationService(req)
-        W->>D: AMT_WiFiPortConfigurationService.Put
-        D-->>W: updated state
-        UC-->>API: updated value
-    end
-    API-->>C: 200 OK + { "enabled": bool }
 ```
 
 Other behaviors:
-- **No WiFi interface** — every flow surfaces `wsman.ErrNoWiFiPort`; the handlers
-  in [internal/controller/httpapi/v1/wifiprofilesync.go](../internal/controller/httpapi/v1/wifiprofilesync.go)
-  translate it to `404 Not Found` with a descriptive message, while all other
-  errors fall through to the shared `ErrorResponse` mapping.
-- **Invalid payload** — a missing/null `enabled` field is rejected at bind time
-  (`ShouldBindJSON` → custom `UnmarshalJSON`) and returned as `400 Bad Request`.
-- **Idempotent writes** — the read-before-write check means repeating a POST with
-  an already-applied value performs a Get only, leaving the device untouched and
-  returning the current state.
-- **Independent fields** — toggling local sync preserves the current UEFI value
-  and vice versa, because `buildWiFiPortConfigRequest` carries the untouched
-  field through from the current settings.
+- **Invalid payload** — the payload is rejected at bind time and returned as `400 Bad Request`.
 
 ## 4. Key files
 
