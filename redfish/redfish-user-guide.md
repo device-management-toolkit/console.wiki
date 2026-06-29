@@ -28,6 +28,21 @@ The DMT Console implements the following Redfish API v1.19.0 features for remote
 - **System Information** (`/redfish/v1/Systems/{id}`) - Retrieve detailed system properties
 - **Power Control Actions** (`/redfish/v1/Systems/{id}/Actions/ComputerSystem.Reset`) - Remote power management
 
+**KVM and SOL Redirection (Redfish Control Plane):**
+
+- **KVM State and Service Control** - `GraphicalConsole` fields on `GET/PATCH /redfish/v1/Systems/{id}`
+- **SOL State and Service Control** - `SerialConsole` fields on `GET/PATCH /redfish/v1/Systems/{id}`
+- **KVM Consent Actions (OEM)**:
+  - `POST /redfish/v1/Systems/{id}/Actions/Oem/IntelComputerSystem.RequestKVMConsent`
+  - `POST /redfish/v1/Systems/{id}/Actions/Oem/IntelComputerSystem.SubmitKVMConsentCode`
+  - `POST /redfish/v1/Systems/{id}/Actions/Oem/IntelComputerSystem.CancelKVMConsent`
+- **SOL Consent Actions (OEM)**:
+  - `POST /redfish/v1/Systems/{id}/Actions/Oem/IntelComputerSystem.RequestSolConsent`
+  - `POST /redfish/v1/Systems/{id}/Actions/Oem/IntelComputerSystem.SubmitSolConsentCode`
+  - `POST /redfish/v1/Systems/{id}/Actions/Oem/IntelComputerSystem.CancelSolConsent`
+- **Redirection Token Action (OEM)**:
+  - `POST /redfish/v1/Systems/{id}/Actions/Oem/IntelComputerSystem.GenerateRedirectionToken`
+
 **Standards Compliance:**
 
 - [Redfish API v1.19.0](<https://github.com/DMTF/Redfish-Publications/tree/2025.3>)
@@ -703,6 +718,15 @@ The following table provides curl commands for common Redfish API operations. Fo
 | **Get Metadata Document**<br/>Retrieve the Redfish metadata document in XML format | `curl -sk https://<console_host_or_ip>:<console_port>/redfish/v1/\$metadata` | See [Get Metadata Document](#get-metadata-document) for response format and verification steps |
 | **Get Systems Collection**<br/>Retrieve all computer systems<br/>*Requires Authentication* | `curl -sk -u <admin-user-name>:<admin-password> https://<console_host_or_ip>:<console_port>/redfish/v1/Systems` | See [Get Systems Collection](#get-systems-collection) for response format and verification steps |
 | **Get Specific System Details**<br/>Retrieve detailed information about a specific system<br/>*Requires Authentication* | `curl -sk -u <admin-user-name>:<admin-password> https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>` | See [Get Specific System Details](#get-specific-system-details) for response format and verification steps |
+| **Enable KVM Service**<br/>Enable GraphicalConsole service<br/>*Requires Authentication* | `curl -sk -X PATCH -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{"GraphicalConsole":{"ServiceEnabled":true}}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>` | KVM service control on `GraphicalConsole.ServiceEnabled` |
+| **Request KVM Consent**<br/>Trigger KVM CCM consent prompt<br/>*Requires Authentication* | `curl -sk -X POST -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.RequestKVMConsent` | Use in CCM mode before opening KVM redirection |
+| **Submit KVM Consent Code**<br/>Submit 6-digit KVM consent code<br/>*Requires Authentication* | `curl -sk -X POST -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{"ConsentCode":"<consent-code>"}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.SubmitKVMConsentCode` | Completes KVM consent flow in CCM |
+| **Cancel KVM Consent**<br/>Cancel pending KVM consent request<br/>*Requires Authentication* | `curl -sk -X POST -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.CancelKVMConsent` | Optional abort for KVM consent flow |
+| **Enable SOL Service**<br/>Enable SerialConsole WebSocket service<br/>*Requires Authentication* | `curl -sk -X PATCH -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{"SerialConsole":{"WebSocket":{"ServiceEnabled":true}}}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>` | SOL service control on `SerialConsole.WebSocket.ServiceEnabled` |
+| **Request SOL Consent**<br/>Trigger SOL CCM consent prompt<br/>*Requires Authentication* | `curl -sk -X POST -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.RequestSolConsent` | Use in CCM mode before opening SOL redirection |
+| **Submit SOL Consent Code**<br/>Submit 6-digit SOL consent code<br/>*Requires Authentication* | `curl -sk -X POST -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{"ConsentCode":"<consent-code>"}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.SubmitSolConsentCode` | Completes SOL consent flow in CCM |
+| **Cancel SOL Consent**<br/>Cancel pending SOL consent request<br/>*Requires Authentication* | `curl -sk -X POST -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.CancelSolConsent` | Optional abort for SOL consent flow |
+| **Generate Redirection Token**<br/>Get short-lived token for KVM/SOL stream auth<br/>*Requires Authentication* | `curl -sk -X POST -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.GenerateRedirectionToken` | Use token in `Sec-WebSocket-Protocol` when opening `/relay/webrelay.ashx` |
 | **Power On**<br/>Power on a system<br/>*Requires Authentication* | `curl -sk -X POST -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{"ResetType": "On"}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/ComputerSystem.Reset` | See [Perform Power Actions](#perform-power-actions) for details on all power operations |
 | **Force Off**<br/>Immediate power off (non-graceful)<br/>*Requires Authentication* | `curl -sk -X POST -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{"ResetType": "ForceOff"}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/ComputerSystem.Reset` | See [Perform Power Actions](#perform-power-actions) for details on all power operations |
 | **Force Restart**<br/>Immediate restart (non-graceful)<br/>*Requires Authentication* | `curl -sk -X POST -u <admin-user-name>:<admin-password> -H "Content-Type: application/json" -d '{"ResetType": "ForceRestart"}' https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/ComputerSystem.Reset` | See [Perform Power Actions](#perform-power-actions) for details on all power operations |
