@@ -20,7 +20,7 @@ Redfish standards define redirection support at the discovery and state level (`
 - Intel AMT-specific KVM state (`ControlMode`, `KVMStatus`, `UserConsentStatus`) is exposed under `GraphicalConsole.Oem.Intel.AMT`.
 - Standard SOL service/capability fields are read from `SerialConsole` (for example `WebSocket.ServiceEnabled`, `MaxConcurrentSessions`, and `WebSocket.ConsoleURI`).
 - Intel AMT-specific SOL state (`ControlMode`, `SOLStatus`, `UserConsentStatus`) is exposed under `SerialConsole.Oem.Intel.AMT`.
-- For CCM devices, each protocol uses three OEM actions for consent: KVM (`RequestKVMConsent`, `SubmitKVMConsentCode`, `CancelKVMConsent`) and SOL (`RequestSOLConsent`, `SubmitSOLConsentCode`, `CancelSOLConsent`). These actions drive the `IPS_OptInService` consent flow without exposing WS-Man details to the caller.
+- For CCM devices, each protocol uses three OEM actions for consent: KVM (`RequestKVMConsent`, `SubmitKVMConsentCode`, `CancelKVMConsent`) and SOL (`RequestSolConsent`, `SubmitSolConsentCode`, `CancelSolConsent`). These actions drive the `IPS_OptInService` consent flow without exposing WS-Man details to the caller.
 - KVM enable/disable is handled via `PATCH /redfish/v1/Systems/{SystemId}` updates to `GraphicalConsole.ServiceEnabled`.
 - SOL enable/disable is handled via `PATCH /redfish/v1/Systems/{SystemId}` updates to `SerialConsole.WebSocket.ServiceEnabled`.
 - `GenerateRedirectionToken` OEM action issues short-lived tokens for WebSocket authentication; for CCM devices, the token is obtained after consent is granted.
@@ -78,7 +78,7 @@ sequenceDiagram
         Note over Client: No consent required — proceed directly to Step 5
     else CCM — Client Control Mode (ControlMode=CCM, consent required)
         Note over Client,AMTEN: Step 4.1 - Trigger consent prompt on device screen
-        Client->>ConsoleService: POST /redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.RequestKVMConsent
+        Client->>ConsoleService: POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.RequestKVMConsent
         rect rgb(240, 248, 255)
             Note over ConsoleService,AMTEN: WS-Man: IPS_OptInService::StartOptIn → ReturnValue=0 (SUCCESS)
         end
@@ -96,7 +96,7 @@ sequenceDiagram
 
         Note over Client,AMTEN: Step 4.3 - Submit 6-digit code obtained from local user
 
-        Client->>ConsoleService: POST /redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.SubmitKVMConsentCode {"ConsentCode": 482916}
+        Client->>ConsoleService: POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.SubmitKVMConsentCode {"ConsentCode": 482916}
         rect rgb(240, 248, 255)
             Note over ConsoleService,AMTEN: WS-Man: IPS_OptInService::SendOptInCode(482916) → ReturnValue=0 (SUCCESS)
         end
@@ -193,7 +193,7 @@ sequenceDiagram
         Note over Client: No consent required - proceed directly to Step 5
     else CCM - Client Control Mode (ControlMode=CCM, consent required)
         Note over Client,AMTEN: Step 4.1 - Trigger SOL consent prompt on device screen
-        Client->>ConsoleService: POST /redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.RequestSOLConsent
+        Client->>ConsoleService: POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.RequestSolConsent
         rect rgb(240, 248, 255)
             Note over ConsoleService,AMTEN: WS-Man: IPS_OptInService::StartOptIn -> ReturnValue=0 (SUCCESS)
         end
@@ -211,7 +211,7 @@ sequenceDiagram
 
         Note over Client,AMTEN: Step 4.3 - Submit 6-digit code obtained from local user
 
-        Client->>ConsoleService: POST /redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.SubmitSOLConsentCode {"ConsentCode": 482916}
+        Client->>ConsoleService: POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.SubmitSolConsentCode {"ConsentCode": 482916}
         rect rgb(240, 248, 255)
             Note over ConsoleService,AMTEN: WS-Man: IPS_OptInService::SendOptInCode(482916) -> ReturnValue=0 (SUCCESS)
         end
@@ -354,10 +354,10 @@ Client Layer defines who initiates Redfish control operations and who consumes r
 
 4. **CCM User Consent Flow (Control Plane — CCM devices only)**
     - Required when `ControlMode=CCM` and `UserConsentStatus` is not `Granted`.
-    - `POST .../Actions/Oem/ComputerSystem.RequestKVMConsent` — triggers `IPS_OptInService::StartOptIn`; device displays a 6-digit code on screen. Response: `UserConsentStatus=Requested`.
+    - `POST .../Actions/Oem/IntelComputerSystem.RequestKVMConsent` — triggers `IPS_OptInService::StartOptIn`; device displays a 6-digit code on screen. Response: `UserConsentStatus=Requested`.
     - Poll `GET /redfish/v1/Systems/{SystemId}` until `UserConsentStatus` transitions out of `Requested`.
-    - `POST .../Actions/Oem/ComputerSystem.SubmitKVMConsentCode` with `{"ConsentCode": <6-digit>}` — submits the code via `SendOptInCode`. Response: `UserConsentStatus=Granted`.
-    - `POST .../Actions/Oem/ComputerSystem.CancelKVMConsent` — aborts the consent request at any point via `CancelOptIn`.
+    - `POST .../Actions/Oem/IntelComputerSystem.SubmitKVMConsentCode` with `{"ConsentCode": <6-digit>}` — submits the code via `SendOptInCode`. Response: `UserConsentStatus=Granted`.
+    - `POST .../Actions/Oem/IntelComputerSystem.CancelKVMConsent` — aborts the consent request at any point via `CancelOptIn`.
 
 5. **Generate redirection token (Control Plane)**
     - `POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.GenerateRedirectionToken`
@@ -396,10 +396,10 @@ Client Layer defines who initiates Redfish control operations and who consumes r
 
 4. **CCM User Consent Flow (Control Plane — CCM devices only)**
     - Required when `ControlMode=CCM` and `UserConsentStatus` is not `Granted`.
-    - `POST .../Actions/Oem/ComputerSystem.RequestSOLConsent` - triggers `IPS_OptInService::StartOptIn`; device displays a 6-digit code on screen. Response: `UserConsentStatus=Requested`.
+    - `POST .../Actions/Oem/IntelComputerSystem.RequestSolConsent` - triggers `IPS_OptInService::StartOptIn`; device displays a 6-digit code on screen. Response: `UserConsentStatus=Requested`.
     - Poll `GET /redfish/v1/Systems/{SystemId}` until `UserConsentStatus` transitions out of `Requested`.
-    - `POST .../Actions/Oem/ComputerSystem.SubmitSOLConsentCode` with `{"ConsentCode": <6-digit>}` - submits the code via `SendOptInCode`. Response: `UserConsentStatus=Granted`.
-    - `POST .../Actions/Oem/ComputerSystem.CancelSOLConsent` - aborts the consent request at any point via `CancelOptIn`.
+    - `POST .../Actions/Oem/IntelComputerSystem.SubmitSolConsentCode` with `{"ConsentCode": <6-digit>}` - submits the code via `SendOptInCode`. Response: `UserConsentStatus=Granted`.
+    - `POST .../Actions/Oem/IntelComputerSystem.CancelSolConsent` - aborts the consent request at any point via `CancelOptIn`.
 
 5. **Generate redirection token (Control Plane)**
     - `POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.GenerateRedirectionToken`
@@ -498,13 +498,13 @@ Content-Type: application/json
     "Actions": {
         "Oem": {
             "#Oem.Intel.AMT.RequestKVMConsent": {
-                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.RequestKVMConsent"
+                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.RequestKVMConsent"
             },
             "#Oem.Intel.AMT.SubmitKVMConsentCode": {
-                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.SubmitKVMConsentCode"
+                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.SubmitKVMConsentCode"
             },
             "#Oem.Intel.AMT.CancelKVMConsent": {
-                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.CancelKVMConsent"
+                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.CancelKVMConsent"
             }
         }
     }
@@ -518,7 +518,7 @@ Content-Type: application/json
 Request:
 
 ```http
-POST /redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.RequestKVMConsent
+POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.RequestKVMConsent
 X-Auth-Token: {token}
 Content-Type: application/json
 
@@ -575,7 +575,7 @@ Response while waiting (`200 OK`):
 Request:
 
 ```http
-POST /redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.SubmitKVMConsentCode
+POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.SubmitKVMConsentCode
 X-Auth-Token: {token}
 Content-Type: application/json
 
@@ -606,7 +606,7 @@ Response on accepted (`200 OK`):
 Can be sent at any point during the pending-consent window:
 
 ```http
-POST /redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.CancelKVMConsent
+POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.CancelKVMConsent
 X-Auth-Token: {token}
 Content-Type: application/json
 
@@ -742,14 +742,14 @@ X-Auth-Token: {token}
     },
     "Actions": {
         "Oem": {
-            "#Oem.Intel.AMT.RequestSOLConsent": {
-                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.RequestSOLConsent"
+            "#Oem.Intel.AMT.RequestSolConsent": {
+                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.RequestSolConsent"
             },
-            "#Oem.Intel.AMT.SubmitSOLConsentCode": {
-                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.SubmitSOLConsentCode"
+            "#Oem.Intel.AMT.SubmitSolConsentCode": {
+                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.SubmitSolConsentCode"
             },
-            "#Oem.Intel.AMT.CancelSOLConsent": {
-                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.CancelSOLConsent"
+            "#Oem.Intel.AMT.CancelSolConsent": {
+                "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.CancelSolConsent"
             },
             "#Oem.Intel.AMT.GenerateRedirectionToken": {
                 "target": "/redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.GenerateRedirectionToken"
@@ -761,10 +761,10 @@ X-Auth-Token: {token}
 
 #### SOL CCM consent flow (required in CCM mode)
 
-**Step SOL-CCM-1: Trigger consent prompt** - `POST #Oem.Intel.AMT.RequestSOLConsent`
+**Step SOL-CCM-1: Trigger consent prompt** - `POST #Oem.Intel.AMT.RequestSolConsent`
 
 ```http
-POST /redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.RequestSOLConsent
+POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.RequestSolConsent
 X-Auth-Token: {token}
 Content-Type: application/json
 
@@ -814,10 +814,10 @@ Response while waiting (`200 OK`):
 }
 ```
 
-**Step SOL-CCM-3: Submit the 6-digit code** - `POST #Oem.Intel.AMT.SubmitSOLConsentCode`
+**Step SOL-CCM-3: Submit the 6-digit code** - `POST #Oem.Intel.AMT.SubmitSolConsentCode`
 
 ```http
-POST /redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.SubmitSOLConsentCode
+POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.SubmitSolConsentCode
 X-Auth-Token: {token}
 Content-Type: application/json
 
@@ -841,10 +841,10 @@ Response (`200 OK`):
 }
 ```
 
-**Cancel SOL consent (optional)** - `POST #Oem.Intel.AMT.CancelSOLConsent`
+**Cancel SOL consent (optional)** - `POST #Oem.Intel.AMT.CancelSolConsent`
 
 ```http
-POST /redfish/v1/Systems/{SystemId}/Actions/Oem/ComputerSystem.CancelSOLConsent
+POST /redfish/v1/Systems/{SystemId}/Actions/Oem/IntelComputerSystem.CancelSolConsent
 X-Auth-Token: {token}
 Content-Type: application/json
 
@@ -940,7 +940,7 @@ Content-Type: application/json
 | `ACM` | `NotRequired` | `true` | Get token (Step 5), then open WebSocket to `SerialConsole.WebSocket.ConsoleURI` |
 | `CCM` | `Requested` | `true` | Poll `GET /Systems/{SystemId}` until consent status changes |
 | `CCM` | `Granted` | `true` | Get token (Step 5), then open WebSocket to `SerialConsole.WebSocket.ConsoleURI` |
-| `CCM` | `Denied` or `Timeout` | `true` | Re-trigger consent (`RequestSOLConsent`) or abort |
+| `CCM` | `Denied` or `Timeout` | `true` | Re-trigger consent (`RequestSolConsent`) or abort |
 | `Any` | `Any` | `false` | Enable SOL first via PATCH (Step 3), then proceed to Step 4 |
 
 ---

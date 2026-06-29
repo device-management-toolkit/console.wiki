@@ -22,3 +22,4 @@ Developer Guides
   - [[Redfish Support in DMT Console|redfish]]
   - [[DMT Console Redfish User Guide|redfish-user-guide]]
   - [[DMTF Standards Compliance Tools]]
+  - [[Redfish Redirection Architecture|redfish/redfish-redirection-architecture]]
