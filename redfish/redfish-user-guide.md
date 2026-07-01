@@ -412,6 +412,17 @@ redfishtool -r <console_host_or_ip>:<console_port> -u <admin-user-name> -p <admi
     "#ComputerSystem.Reset": {
       "target": "/redfish/v1/Systems/device-guid-12345/Actions/ComputerSystem.Reset",
       "title": "Reset"
+    },
+    "Oem": {
+      "#IntelComputerSystem.RequestKVMConsent": {
+        "target": "/redfish/v1/Systems/device-guid-12345/Actions/Oem/IntelComputerSystem.RequestKVMConsent"
+      },
+      "#IntelComputerSystem.RequestSolConsent": {
+        "target": "/redfish/v1/Systems/device-guid-12345/Actions/Oem/IntelComputerSystem.RequestSolConsent"
+      },
+      "#IntelComputerSystem.GenerateRedirectionToken": {
+        "target": "/redfish/v1/Systems/device-guid-12345/Actions/Oem/IntelComputerSystem.GenerateRedirectionToken"
+      }
     }
   },
   "BiosVersion": "1.2.3",
@@ -425,12 +436,46 @@ redfishtool -r <console_host_or_ip>:<console_port> -u <admin-user-name> -p <admi
         "RemainingAutomaticRetryAttempts": null,
         "UefiTargetBootSourceOverride": null
     },
+  "GraphicalConsole": {
+    "ConnectTypesSupported": [
+      "KVMIP"
+    ],
+    "MaxConcurrentSessions": 1,
+    "ServiceEnabled": true,
+    "Oem": {
+      "Intel": {
+        "AMT": {
+          "ControlMode": "ACM",
+          "KVMStatus": "Enabled",
+          "UserConsentStatus": "NotRequired"
+        }
+      }
+    }
+  },
   "HostName": "null",
   "Id": "device-guid-12345",
   "Manufacturer": "Intel Corporation",
   "Model": "NUC14RVH-B",
   "Name": "device-guid-12345",
   "PowerState": "On",
+  "SerialConsole": {
+    "ConnectTypesSupported": [
+      "IPMI"
+    ],
+    "MaxConcurrentSessions": 1,
+    "WebSocket": {
+      "ServiceEnabled": true
+    },
+    "Oem": {
+      "Intel": {
+        "AMT": {
+          "ControlMode": "ACM",
+          "SOLStatus": "Enabled",
+          "UserConsentStatus": "NotRequired"
+        }
+      }
+    }
+  },
   "ProcessorSummary": {
         "CoreCount": null,
         "Count": 1,
@@ -451,6 +496,9 @@ redfishtool -r <console_host_or_ip>:<console_port> -u <admin-user-name> -p <admi
 
 - ✓ Response contains system properties ( BiosVersion, Id, Name, PowerState, etc.)
 - ✓ `Actions` object contains available operations
+- ✓ `GraphicalConsole.ServiceEnabled` reflects KVM availability
+- ✓ `SerialConsole.WebSocket.ServiceEnabled` reflects SOL availability
+- ✓ `Actions.Oem` includes consent and redirection token actions for KVM/SOL workflows
 
 #### Perform Power Actions
 
@@ -854,6 +902,18 @@ curl -sk -X DELETE -H "X-Auth-Token: $TOKEN" \
 
 ---
 
+## Using UI Toolkit React for KVM and SOL Sessions
+
+Use UI Toolkit React (`redfish` branch) for Redfish-based KVM/SOL UI integration.
+
+What is required for Redfish KVM/SOL:
+
+- Set `.env` to `VITE_API_MODE=redfish` (instead of `rest`).
+- Enable KVM/SOL services and complete consent flow when required (CCM).
+- In Redfish mode, UI Toolkit uses Redfish APIs for session/control operations and automatically fetches the redirection token for KVM/SOL authentication.
+
+---
+
 ## Common Use Cases
 
 ### Use Case 1: Check Power State of All Systems
@@ -975,6 +1035,71 @@ for system in $SYSTEMS; do
   echo ""
 done
 ```
+
+### Use Case 5: Start KVM/SOL Session in ACM Mode
+
+In ACM mode, a typical sequence is: verify state, enable service if needed, generate token, then open KVM/SOL.
+
+```bash
+# 1) Check current KVM/SOL state
+curl -sk -u <admin-user-name>:<admin-password> \
+  https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id> | jq '.GraphicalConsole, .SerialConsole'
+
+# 2) Enable KVM if disabled
+curl -sk -X PATCH -u <admin-user-name>:<admin-password> \
+  -H "Content-Type: application/json" \
+  -d '{"GraphicalConsole":{"ServiceEnabled":true}}' \
+  https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>
+
+# 3) Enable SOL if disabled
+curl -sk -X PATCH -u <admin-user-name>:<admin-password> \
+  -H "Content-Type: application/json" \
+  -d '{"SerialConsole":{"WebSocket":{"ServiceEnabled":true}}}' \
+  https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>
+
+# 4) Generate redirection token for KVM/SOL session startup
+curl -sk -X POST -u <admin-user-name>:<admin-password> \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.GenerateRedirectionToken
+```
+
+If using UI Toolkit React in Redfish mode, you do not need to call `GenerateRedirectionToken` manually; the toolkit fetches and uses the token automatically.
+
+### Use Case 6: Start KVM/SOL Session in CCM Mode
+
+In CCM mode, consent is required before redirection token generation.
+
+```bash
+# 1) Request KVM consent and submit the user-provided 6-digit code
+curl -sk -X POST -u <admin-user-name>:<admin-password> \
+  -H "Content-Type: application/json" -d '{}' \
+  https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.RequestKVMConsent
+
+curl -sk -X POST -u <admin-user-name>:<admin-password> \
+  -H "Content-Type: application/json" \
+  -d '{"ConsentCode":"<kvm-consent-code>"}' \
+  https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.SubmitKVMConsentCode
+
+# 2) Request SOL consent and submit the user-provided 6-digit code
+curl -sk -X POST -u <admin-user-name>:<admin-password> \
+  -H "Content-Type: application/json" -d '{}' \
+  https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.RequestSolConsent
+
+curl -sk -X POST -u <admin-user-name>:<admin-password> \
+  -H "Content-Type: application/json" \
+  -d '{"ConsentCode":"<sol-consent-code>"}' \
+  https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.SubmitSolConsentCode
+
+# 3) Generate token and start KVM/SOL UI session
+curl -sk -X POST -u <admin-user-name>:<admin-password> \
+  -H "Content-Type: application/json" -d '{}' \
+  https://<console_host_or_ip>:<console_port>/redfish/v1/Systems/<system-id>/Actions/Oem/IntelComputerSystem.GenerateRedirectionToken
+```
+
+If using UI Toolkit React in Redfish mode, you do not need to call `GenerateRedirectionToken` manually; the toolkit fetches and uses the token automatically.
+
+If the operator cancels consent, call `CancelKVMConsent` or `CancelSolConsent`, then restart the consent flow.
 
 ---
 
@@ -1180,6 +1305,8 @@ HTTP_PORT=9090 ./console
 ## Additional Documentation Resources
 
 - [DMT Console Supported Redfish Open API Specification](https://github.com/device-management-toolkit/console/blob/redfish/redfish/openapi/redfish-openapi.yaml)
+- [UI Toolkit React (redfish branch)](https://github.com/device-management-toolkit/ui-toolkit-react/tree/redfish)
+- [UI Toolkit Documentation](https://device-management-toolkit.github.io/docs/2.34/Tutorials/uitoolkitReact/)
 - [DMTF Redfish Specification](https://www.dmtf.org/standards/redfish)
 - [OData Version 4.0 Specification](http://docs.oasis-open.org/odata/odata/v4.0/odata-v4.0-part1-protocol.html)
 
