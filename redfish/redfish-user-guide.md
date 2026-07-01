@@ -904,13 +904,17 @@ curl -sk -X DELETE -H "X-Auth-Token: $TOKEN" \
 
 ## Using UI Toolkit React for KVM and SOL Sessions
 
-Use UI Toolkit React (`redfish` branch) for Redfish-based KVM/SOL UI integration.
+Use [UI Toolkit React](https://github.com/device-management-toolkit/ui-toolkit-react/tree/redfish) for Redfish-based KVM/SOL UI integration.
 
 What is required for Redfish KVM/SOL:
 
 - Set `.env` to `VITE_API_MODE=redfish` (instead of `rest`).
 - Enable KVM/SOL services and complete consent flow when required (CCM).
 - In Redfish mode, UI Toolkit uses Redfish APIs for session/control operations and automatically fetches the redirection token for KVM/SOL authentication.
+
+![Figure 1: Redfish KVM and SOL in UI Toolkit React](https://github.com/device-management-toolkit/console/wiki/redfish_kvm_sol.png)
+
+Figure 1: Redfish KVM and SOL in UI Toolkit React
 
 ---
 
