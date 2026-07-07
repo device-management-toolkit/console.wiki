@@ -7,3 +7,4 @@ ADRs
 ---
 - [[AMT Console Technology Stack]]
 - [[Console Data Storage]]
+- [[ADR-devices-export-api|Design: /api/v1/devices/export API]]
