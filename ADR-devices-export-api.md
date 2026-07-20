@@ -1,7 +1,7 @@
 # Design: `/api/v1/devices/export` — Device Data Export API
 
-**GitHub Issue:** [device-management-toolkit/console#1076](https://github.com/device-management-toolkit/console/issues/1076)  
-**Parent:** [Console Discovery Dashboard & Device Data Export #1093](https://github.com/device-management-toolkit/console/issues/1093)  
+**GitHub Issue:** [device-management-toolkit/console#1076](https://github.com/device-management-toolkit/console/issues/1076)
+**Parent:** [Console Discovery Dashboard & Device Data Export #1093](https://github.com/device-management-toolkit/console/issues/1093)
 **Status:** In Grooming
 
 ---
@@ -382,10 +382,17 @@ Accept: text/csv                (for CSV export)
 
 ### 1. Where will wired/wireless network fields come from?
 
-The proposed JSON example includes `amt.network.wired`, `amt.network.wireless`, `os.network.wired[]`, and `os.network.wireless`. These fields **do not currently exist** in `DeviceInfo`.
+The proposed JSON example includes `amt.network.wired`, `amt.network.wireless`, `os.network.wired[]`, and `os.network.wireless`. These fields do not currently exist in `DeviceInfo`.
 
-- Does this require extending `rpc amtinfo --sync` to collect network adapter details?
-- Does this require a DB schema update (new fields in the `deviceInfo` JSON blob)?
+- Does this require extending rpc amtinfo --sync to collect network adapter details?
+- Does this require a DB schema update (new fields in the deviceInfo JSON blob)?
+
+**Sudhir:**
+
+- For **Management Engine (me) network**: wired/wireless IP addresses come from existing AMT fields already collected by `rpc amtinfo --sync`. These are part of the standard ME interface query.
+- For **Operating System (os) network**: detailed adapter and IP information requires extended OS telemetry collection. This may require:
+  - Enhancement to `rpc amtinfo --sync` to collect detailed OS network adapter list
+  - DB schema update to store the expanded OS network details in `deviceInfo`
 
 ### 2. DB schema alignment
 
@@ -393,24 +400,400 @@ The proposed export JSON uses a nested structure (`amt.{}`, `os.{}`, `bmc.{}`), 
 
 - Do we need to update the DB schema to match the nested structure, or do we keep the flat blob and transform it at the API layer on export?
 - If we keep the flat DB schema and only reshape on export: any future change to the DB field names or structure will silently break the export API. Who is responsible for keeping the mapping in sync?
-- If we update the DB to store the nested structure: this is a breaking migration — all existing `deviceInfo` rows need to be migrated, and every writer (`rpc amtinfo --sync`, Console API) needs to be updated.
+ -If we update the DB to store the nested structure: this is a breaking migration — all existing deviceInfo rows need to be migrated, and every writer (rpc amtinfo --sync, Console API) needs to be updated.
+
+**Sudhir:**
+
+- **Strategy**: Keep the database schema flat (minimal breaking changes), and perform the nested transformation at the API layer (in the export endpoint).
+- **Responsibility**: The export API handler is responsible for mapping flat DB fields → nested JSON response. A mapping helper will document the flat→nested transformation.
+- **Future Migration Path**: If Console adopts nested `deviceInfo` at the DB level, the export API will need to evolve accordingly. This will be driven by a separate ADR when the time comes.
 
 ### 3. Do we need export metadata?
 
-Should the response include Dicovery feilds as well fields such as:
+Should the response include metadata fields such as:
 
-- `exportedAt` 
-- `exportedBy`
-- `lastUpdated`
-- `lastDiscovered`
+- `exportedAt` — timestamp when export was generated
+- `exportedBy` — authenticated user ID
+- `exportFormat` — schema version for versioning
+- `filterApplied` — which filters were active for this export
+
+**Sudhir:**
+
+- **Yes**, all four fields are included in the response schema.
+- `exportedAt` and `exportFormat` are **required** for auditing and schema compatibility.
+- `exportedBy` and `filterApplied` are **optional** to support scenarios where the export is run by a system service or lacks filter context.
+- This enables downstream tooling to understand *when* the export occurred, *who* initiated it, and *what filters* were applied.
 
 ### 4. Do we need a summary section?
 
-Should the export include aggregated counts such as:
+Should the export include aggregated counts?
 
 - Total devices
-- Activated vs. not activated count
-- Discovered count
-- vPro count vs. ISM count
+- activatedCount vs. not activated count
+- discoveredCount
+- vProCount vs. ISMCount
+
+**Sudhir:**
+
+- **Current**: Include only `totalCount` for simplicity. This is the most critical metric and unblocks the feature.
+- **Future enhancements** (Phase 2+): Add `activatedCount`, `discoveredCount`, and distribution breakdowns (`byOperatingSystem`, `byTlsMode`) once operational dashboards require them.
+
+---
+
+## Option B — Proposed nested structure (grouped for export readability) - Proposal 2
+
+### Data Grouping Overview
+
+The export organizes device information into logical subsystems for clarity and extensibility:
+
+```mermaid
+graph TB
+    Export["Device Export Response"]
+    Export --> Metadata["📋 Metadata<br/>exportedAt, exportedBy<br/>exportFormat, filterApplied"]
+    Export --> Summary["📊 Summary Statistics<br/>totalCount (future: activate/discover counts)"]
+    Export --> Data["📦 Data Array<br/>Individual Device Records"]
+
+    Data --> Device["Device Record<br/>guid, hostname, friendlyName<br/>tags, dnsSuffix, connectionStatus"]
+    Device --> DeviceInfo["deviceInfo Object"]
+
+    DeviceInfo --> ME["🔧 Management Engine (me)<br/>AMT/ISM firmware, TLS config<br/>network settings<br/>certificates, UPID"]
+    DeviceInfo --> OS["🖥️ Operating System (os)<br/>OS name, version, distro<br/>LMS Info<br/>CPU, monitors, adapters<br/>802.1X, network interfaces"]
+    DeviceInfo --> BMC["⚙️ Baseboard Mgmt (bmc)<br/>High-level summary<br/>(future: detailed fields)"]
+
+    ME --> MENetwork["Network<br/>wired IP, DHCP<br/>wireless IP"]
+    OS --> OSNetwork["Network<br/>array of interfaces<br/>per-interface IPs & MACs"]
+```
+
+#### Example Device Record - ME Device
+
+```json
+{
+  "guid": "143e4567-e89b-12d3-a456-426614174000",
+  "hostname": "lab-pc-01",
+  "friendlyName": "Lab PC Alpha",
+  "tags": ["campus-lab", "shared-device"],
+  "dnsSuffix": "corp.example.com",
+  "firstDiscovered": "2025-06-15T10:30:00Z",
+  "lastSynced": "2026-07-20T14:22:15Z",
+  "lastUpdated": "2026-07-20T14:22:15Z",
+  "deviceInfo": {
+    "me": {
+      "currentMode": "Admin",
+      "mebxEnabledInBIOS": true,
+      "fwVersion": "16.1.32",
+      "fwBuild": "3400",
+      "fwSku": "16392",
+      "features": "AMT Pro Corporate",
+      "tlsMode": "TLS 1.2",
+      "dhcpEnabled": true,
+      "certHashes": ["a1b2c3xxx", "d4e5f6xxx"],
+      "upid": {
+        "csmeId": "4A45A39C5ED9462082510000",
+        "oemId": "",
+        "oemPlatformIdType": "Not Set (0)"
+      },
+      "network": {
+        "wired": {
+          "ipAddress": "10.0.0.12",
+          "dhcp": true,
+          "static": false
+        },
+        "wireless": {
+          "ipAddress": "192.168.1.20"
+        }
+      }
+    },
+    "os": {
+      "name": "linux",
+      "version": "6.8.0-51-generic",
+      "distro": "Ubuntu 24.04 LTS",
+      "cpu": "Intel(R) Core(TM) Ultra 7 165H",
+      "lmsInstalled": true,
+      "lmsVersion": "2410.5.0.0",
+      "meInterfaceVersion": "16.1.25.2124",
+      "monitorConnected": true,
+      "ethernetAdapterCount": 2,
+      "ieee8021xEnabled": false,
+      "network": {
+        "wired": [
+          {
+            "name": "eth0",
+            "ipAddress": "10.49.76.163",
+            "macAddress": "AA:BB:CC:DD:EE:FF"
+          },
+          {
+            "name": "eth1",
+            "ipAddress": "10.49.76.164",
+            "macAddress": "AA:BB:CC:DD:EE:00"
+          }
+        ],
+        "wireless": {
+          "ipAddress": "10.0.2.25"
+        }
+      }
+    },
+    "bmc": null
+  }
+}
+```
+
+> **Note on BMC fields:** Currently restricted to high-level summary (vendor, model, firmware version). Future versions will expand to include sensors, event logs, firmware upgrade capabilities, and detailed health status.
+
+#### Example Device Record — Non-ME Device
+
+For devices without Management Engine capabilities (e.g., standard Intel systems, non-vPro workstations, or non-Intel platforms), the `me` field is `null`:
+
+```json
+{
+  "guid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "hostname": "standard-pc-05",
+  "friendlyName": "Standard Workstation",
+  "tags": ["standard-fleet"],
+  "dnsSuffix": "corp.example.com",
+  "firstDiscovered": "2025-08-10T09:15:00Z",
+  "lastSynced": "2026-07-15T11:45:30Z",
+  "lastUpdated": "2026-07-15T11:45:30Z",
+  "deviceInfo": {
+    "me": null,
+    "os": {
+      "name": "linux",
+      "version": "6.8.0-51-generic",
+      "distro": "Ubuntu 24.04 LTS",
+      "cpu": "Intel(R) Core(TM) Ultra 7 165H",
+      "lmsInstalled": true,
+      "lmsVersion": "2410.5.0.0",
+      "meInterfaceVersion": "16.1.25.2124",
+      "monitorConnected": true,
+      "ethernetAdapterCount": 2,
+      "ieee8021xEnabled": false,
+      "network": {
+        "wired": [
+          {
+            "name": "eth0",
+            "ipAddress": "10.49.76.163",
+            "macAddress": "AA:BB:CC:DD:EE:FF"
+          },
+          {
+            "name": "eth1",
+            "ipAddress": "10.49.76.164",
+            "macAddress": "AA:BB:CC:DD:EE:00"
+          }
+        ],
+        "wireless": null
+      }
+    },
+    "bmc": null
+  }
+}
+```
+
+#### JSON Schema
+
+**All export responses MUST conform to this schema for Option B (nested structure):**
+
+```json
+{
+  "title": "Device Export Response (Option B - Nested)",
+  "type": "object",
+  "required": ["metadata", "summary", "data"],
+  "properties": {
+    "metadata": {
+      "type": "object",
+      "required": ["exportedAt", "exportFormat"],
+      "properties": {
+        "exportedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the export was generated"
+        },
+        "exportedBy": {
+          "type": ["string", "null"],
+          "description": "Authenticated user ID or system identifier"
+        },
+        "exportFormat": {
+          "type": "string",
+          "enum": ["v1"],
+          "description": "Schema version for backwards compatibility"
+        },
+        "filterApplied": {
+          "type": ["object", "null"],
+          "description": "Filters applied to this export"
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["totalCount"],
+      "properties": {
+        "totalCount": { "type": "integer", "minimum": 0, "description": "Total number of devices matching the export filters" }
+      },
+      "description": "Summary statistics for the export. Future versions will include activatedCount, discoveredCount, and distribution by OS/TLS mode."
+    },
+    "data": {
+      "type": "array",
+      "description": "Array of exported device records",
+      "items": {
+        "type": "object",
+        "required": ["guid", "hostname", "deviceInfo"],
+        "properties": {
+          "guid": { "type": "string", "format": "uuid" },
+          "hostname": { "type": "string" },
+          "friendlyName": { "type": ["string", "null"] },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "dnsSuffix": { "type": ["string", "null"] },
+          "firstDiscovered": { "type": ["string", "null"], "format": "date-time" },
+          "lastSynced": { "type": ["string", "null"], "format": "date-time" },
+          "lastUpdated": { "type": ["string", "null"], "format": "date-time" },
+          "deviceInfo": { "$ref": "#/definitions/DeviceInfo" }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "DeviceInfo": {
+      "type": "object",
+      "required": ["me", "os", "bmc"],
+      "properties": {
+        "me": { "$ref": "#/definitions/MEInfo" },
+        "os": { "$ref": "#/definitions/OSInfo" },
+        "bmc": { "$ref": "#/definitions/BMCInfo" }
+      }
+    },
+    "MEInfo": {
+      "type": ["object", "null"],
+      "properties": {
+        "currentMode": {
+          "type": ["string", "null"],
+          "description": "Management Engine control mode (AMT for vPro, ISM for standard)"
+        },
+        "mebxEnabledInBIOS": { "type": "boolean" },
+        "fwVersion": { "type": ["string", "null"] },
+        "fwBuild": { "type": ["string", "null"] },
+        "fwSku": { "type": ["string", "null"] },
+        "features": { "type": ["string", "null"] },
+        "tlsMode": { "type": ["string", "null"] },
+        "dhcpEnabled": { "type": "boolean" },
+        "certHashes": { "type": "array", "items": { "type": "string" } },
+        "upid": { "$ref": "#/definitions/UPID" },
+        "network": { "$ref": "#/definitions/MENetwork" }
+      }
+    },
+    "OSInfo": {
+      "type": ["object", "null"],
+      "properties": {
+        "name": { "type": ["string", "null"] },
+        "version": { "type": ["string", "null"] },
+        "distro": { "type": ["string", "null"] },
+        "cpu": { "type": ["string", "null"] },
+        "lmsInstalled": { "type": "boolean" },
+        "lmsVersion": { "type": ["string", "null"] },
+        "meInterfaceVersion": { "type": ["string", "null"] },
+        "monitorConnected": { "type": "boolean" },
+        "ethernetAdapterCount": { "type": "integer", "minimum": 0 },
+        "ieee8021xEnabled": { "type": "boolean" },
+        "network": { "$ref": "#/definitions/OSNetwork" }
+      }
+    },
+    "BMCInfo": {
+      "type": ["object", "null"],
+      "properties": {
+        "vendor": { "type": ["string", "null"] },
+        "model": { "type": ["string", "null"] },
+        "firmwareVersion": { "type": ["string", "null"] }
+      }
+    },
+    "UPID": {
+      "type": ["object", "null"],
+      "properties": {
+        "csmeId": { "type": ["string", "null"] },
+        "oemId": { "type": ["string", "null"] },
+        "oemPlatformIdType": { "type": ["string", "null"] }
+      }
+    },
+    "MENetwork": {
+      "type": "object",
+      "properties": {
+        "wired": {
+          "type": ["object", "null"],
+          "properties": {
+            "ipAddress": { "type": ["string", "null"], "format": "ipv4" },
+            "dhcp": { "type": ["boolean", "null"] },
+            "static": { "type": ["boolean", "null"] }
+          }
+        },
+        "wireless": {
+          "type": ["object", "null"],
+          "properties": {
+            "ipAddress": { "type": ["string", "null"], "format": "ipv4" }
+          }
+        }
+      }
+    },
+    "OSNetwork": {
+      "type": "object",
+      "properties": {
+        "wired": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string" },
+              "ipAddress": { "type": ["string", "null"], "format": "ipv4" },
+              "macAddress": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "wireless": {
+          "type": ["object", "null"],
+          "properties": {
+            "ipAddress": { "type": ["string", "null"], "format": "ipv4" }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+#### Pagination & Filtering
+
+| Parameter | Type | Default | Max | Description |
+|-----------|------|---------|-----|-------------|
+| `limit` | integer | 25 | 100 | Number of devices per page |
+| `offset` | integer | 0 | N/A | Starting position (0-based) |
+| `tags` | string | (none) | N/A | Comma-separated list; returns devices matching ANY tag |
+| `status` | string | all | N/A | Values: `connected`, `disconnected`, `all` |
+| `discovered` | boolean | N/A | N/A | If true, returns only discovered devices |
+
+#### HTTP Endpoint Specification
+
+**Endpoint:** `GET /api/v1/devices/export`
+
+**Authentication:** Bearer JWT token from `POST /api/v1/authorize`
+
+**Headers:**
+
+| Header | Value | Required | Notes |
+|--------|-------|----------|-------|
+| `Authorization` | Bearer `<jwt_token>` | Yes | Signed JWT; expiration enforced per `auth.jwtExpiration` |
+| `Accept` | `application/json` \| `text/csv` | No | Defaults to `application/json` if omitted; CSV support is future |
+
+**Query Example:**
+
+```
+GET /api/v1/devices/export?tags=vPro,production&status=connected
+```
+
+**Response (Status 200 - JSON):**
+
+Conforms to the JSON Schema defined above. Returns an object with `metadata`, `summary`, and `data` array.
+
+**Error Responses:**
+
+- `401 Unauthorized` — Missing or invalid JWT token
+- `400 Bad Request` — Invalid query parameter (e.g., `limit > 100`, malformed tag list)
+- `403 Forbidden` — Authenticated user lacks export permissions
+- `500 Internal Server Error` — Database or export generation failure
 
 ---
