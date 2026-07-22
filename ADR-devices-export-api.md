@@ -67,7 +67,7 @@ The export wraps all device records. Each record exposes the full `Device` and `
 }
 ```
 
-> **Decision for Option 1:** All AMT, OS, and peripheral fields are mixed into a single flat blob. As more peripherals are added (e.g. BMC, future hardware interfaces), the flat list grows unmanageably. Consumers of the export have no easy way to understand which fields belong to which subsystem without reading documentation.
+> **Decision for Option A:** All AMT, OS, and peripheral fields are mixed into a single flat blob. As more peripherals are added (e.g. BMC, future hardware interfaces), the flat list grows unmanageably. Consumers of the export have no easy way to understand which fields belong to which subsystem without reading documentation.
 
 ### Option B — Proposed nested structure (grouped for export readability)
 
@@ -143,6 +143,8 @@ The export wraps all device records. Each record exposes the full `Device` and `
 }
 ```
 > Fields are grouped by subsystem (`amt`, `os`, `bmc`). Adding new peripheral data tomorrow (e.g. BMC firmware version, future HW interfaces) means adding a new top-level section under `deviceInfo` — no consumer needs to guess which fields belong where. Network details are scoped to the subsystem that reported them (`amt.network` vs `os.network`).
+
+> **Decision for Option B:** Better than a flat blob, but this needs slight modifications. Things like CPU model and physical network adapters don't really belong under `os`, they're platform info. Also, calling the section `amt` is misleading since it also covers ISM devices. We took this structure and cleaned it up in Option C.
 
 ---
 
@@ -440,7 +442,9 @@ Should the export include aggregated counts?
 
 ---
 
-## Option B — Proposed nested structure (grouped for export readability) - Proposal 2
+## Option C — Proposed nested structure (grouped for export readability) 
+
+> **Decision: Option C is chosen.** This is the cleaned-up version of Option B. `amt` is renamed to `me` so it works for both AMT and ISM devices. Hardware details like CPU and network adapters now live under a dedicated `platform` section instead of being lumped into `os`.
 
 ### Data Grouping Overview
 
@@ -449,19 +453,20 @@ The export organizes device information into logical subsystems for clarity and 
 ```mermaid
 graph TB
     Export["Device Export Response"]
-    Export --> Metadata["📋 Metadata<br/>exportedAt, exportedBy<br/>exportFormat, filterApplied"]
-    Export --> Summary["📊 Summary Statistics<br/>totalCount (future: activate/discover counts)"]
-    Export --> Data["📦 Data Array<br/>Individual Device Records"]
+    Export --> Metadata["Metadata<br/>exportedAt, exportedBy<br/>exportFormat, filterApplied"]
+    Export --> Summary["Summary Statistics<br/>totalCount"]
+    Export --> Data["Data Array<br/>Individual Device Records"]
 
-    Data --> Device["Device Record<br/>guid, hostname, friendlyName<br/>tags, dnsSuffix, connectionStatus"]
+    Data --> Device["Device Record<br/>guid, hostname, friendlyName<br/>tags, dnsSuffix"]
     Device --> DeviceInfo["deviceInfo Object"]
 
-    DeviceInfo --> ME["🔧 Management Engine (me)<br/>AMT/ISM firmware, TLS config<br/>network settings<br/>certificates, UPID"]
-    DeviceInfo --> OS["🖥️ Operating System (os)<br/>OS name, version, distro<br/>LMS Info<br/>CPU, monitors, adapters<br/>802.1X, network interfaces"]
-    DeviceInfo --> BMC["⚙️ Baseboard Mgmt (bmc)<br/>High-level summary<br/>(future: detailed fields)"]
+    DeviceInfo --> ME["Management Engine - me<br/>AMT/ISM firmware, TLS config<br/>network settings, certificates, UPID"]
+    DeviceInfo --> OS["Operating System - os<br/>OS name, version, distro<br/>LMS Info, monitors, 802.1X"]
+    DeviceInfo --> Platform["Platform Details - platform<br/>CPU model, adapter count<br/>wired and wireless adapters"]
+    DeviceInfo --> BMC["Baseboard Mgmt - bmc<br/>High-level summary"]
 
-    ME --> MENetwork["Network<br/>wired IP, DHCP<br/>wireless IP"]
-    OS --> OSNetwork["Network<br/>array of interfaces<br/>per-interface IPs & MACs"]
+    ME --> MENetwork["ME Network<br/>wired IP, DHCP, wireless IP"]
+    Platform --> PlatformAdapters["Adapters<br/>wired interfaces with IPs and MACs<br/>wireless IP"]
 ```
 
 #### Example Device Record - ME Device
@@ -507,14 +512,16 @@ graph TB
       "name": "linux",
       "version": "6.8.0-51-generic",
       "distro": "Ubuntu 24.04 LTS",
-      "cpu": "Intel(R) Core(TM) Ultra 7 165H",
       "lmsInstalled": true,
       "lmsVersion": "2410.5.0.0",
       "meInterfaceVersion": "16.1.25.2124",
       "monitorConnected": true,
+      "ieee8021xEnabled": false
+    },
+    "platform": {
+      "cpu": "Intel(R) Core(TM) Ultra 7 165H",
       "ethernetAdapterCount": 2,
-      "ieee8021xEnabled": false,
-      "network": {
+      "adapters": {
         "wired": [
           {
             "name": "eth0",
@@ -559,14 +566,16 @@ For devices without Management Engine capabilities (e.g., standard Intel systems
       "name": "linux",
       "version": "6.8.0-51-generic",
       "distro": "Ubuntu 24.04 LTS",
-      "cpu": "Intel(R) Core(TM) Ultra 7 165H",
       "lmsInstalled": true,
       "lmsVersion": "2410.5.0.0",
       "meInterfaceVersion": "16.1.25.2124",
       "monitorConnected": true,
+      "ieee8021xEnabled": false
+    },
+    "platform": {
+      "cpu": "Intel(R) Core(TM) Ultra 7 165H",
       "ethernetAdapterCount": 2,
-      "ieee8021xEnabled": false,
-      "network": {
+      "adapters": {
         "wired": [
           {
             "name": "eth0",
@@ -589,7 +598,7 @@ For devices without Management Engine capabilities (e.g., standard Intel systems
 
 #### JSON Schema
 
-**All export responses MUST conform to this schema for Option B (nested structure):**
+**All export responses MUST confirm to this schema for Option C (nested structure):**
 
 ```json
 {
@@ -652,10 +661,11 @@ For devices without Management Engine capabilities (e.g., standard Intel systems
   "definitions": {
     "DeviceInfo": {
       "type": "object",
-      "required": ["me", "os", "bmc"],
+      "required": ["me", "os", "platform", "bmc"],
       "properties": {
         "me": { "$ref": "#/definitions/MEInfo" },
         "os": { "$ref": "#/definitions/OSInfo" },
+        "platform": { "$ref": "#/definitions/PlatformInfo" },
         "bmc": { "$ref": "#/definitions/BMCInfo" }
       }
     },
@@ -678,20 +688,52 @@ For devices without Management Engine capabilities (e.g., standard Intel systems
         "network": { "$ref": "#/definitions/MENetwork" }
       }
     },
+    "PlatformInfo": {
+      "type": ["object", "null"],
+      "description": "Hardware platform details independent of the operating system",
+      "properties": {
+        "cpu": { "type": ["string", "null"], "description": "CPU model string as reported by the platform" },
+        "ethernetAdapterCount": { "type": ["integer", "null"], "minimum": 0, "description": "Total number of physical Ethernet adapters detected" },
+        "adapters": { "$ref": "#/definitions/PlatformAdapters" }
+      }
+    },
+    "PlatformAdapters": {
+      "type": ["object", "null"],
+      "description": "Physical network adapter inventory for the device",
+      "properties": {
+        "wired": {
+          "type": ["array", "null"],
+          "description": "List of wired (Ethernet) network adapters",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "description": "Adapter interface name (e.g. eth0, Ethernet)" },
+              "ipAddress": { "type": ["string", "null"], "format": "ipv4" },
+              "macAddress": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "wireless": {
+          "type": ["object", "null"],
+          "description": "Wireless adapter summary",
+          "properties": {
+            "ipAddress": { "type": ["string", "null"], "format": "ipv4" }
+          }
+        }
+      }
+    },
     "OSInfo": {
       "type": ["object", "null"],
       "properties": {
         "name": { "type": ["string", "null"] },
         "version": { "type": ["string", "null"] },
         "distro": { "type": ["string", "null"] },
-        "cpu": { "type": ["string", "null"] },
         "lmsInstalled": { "type": "boolean" },
         "lmsVersion": { "type": ["string", "null"] },
         "meInterfaceVersion": { "type": ["string", "null"] },
         "monitorConnected": { "type": "boolean" },
-        "ethernetAdapterCount": { "type": "integer", "minimum": 0 },
-        "ieee8021xEnabled": { "type": "boolean" },
-        "network": { "$ref": "#/definitions/OSNetwork" }
+        "ieee8021xEnabled": { "type": "boolean" }
       }
     },
     "BMCInfo": {
@@ -719,29 +761,6 @@ For devices without Management Engine capabilities (e.g., standard Intel systems
             "ipAddress": { "type": ["string", "null"], "format": "ipv4" },
             "dhcp": { "type": ["boolean", "null"] },
             "static": { "type": ["boolean", "null"] }
-          }
-        },
-        "wireless": {
-          "type": ["object", "null"],
-          "properties": {
-            "ipAddress": { "type": ["string", "null"], "format": "ipv4" }
-          }
-        }
-      }
-    },
-    "OSNetwork": {
-      "type": "object",
-      "properties": {
-        "wired": {
-          "type": ["array", "null"],
-          "items": {
-            "type": "object",
-            "required": ["name"],
-            "properties": {
-              "name": { "type": "string" },
-              "ipAddress": { "type": ["string", "null"], "format": "ipv4" },
-              "macAddress": { "type": ["string", "null"] }
-            }
           }
         },
         "wireless": {
