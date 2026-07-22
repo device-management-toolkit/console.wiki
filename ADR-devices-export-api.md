@@ -1,8 +1,10 @@
 # Design: `/api/v1/devices/export` — Device Data Export API
 
-**GitHub Issue:** [device-management-toolkit/console#1076](https://github.com/device-management-toolkit/console/issues/1076)  
-**Parent:** [Console Discovery Dashboard & Device Data Export #1093](https://github.com/device-management-toolkit/console/issues/1093)  
-**Status:** In Grooming
+**GitHub Issue:** [device-management-toolkit/console#1076](https://github.com/device-management-toolkit/console/issues/1076)
+
+**Parent:** [Console Discovery Dashboard & Device Data Export #1093](https://github.com/device-management-toolkit/console/issues/1093)
+
+**Status:** Proposed
 
 ---
 
@@ -18,7 +20,11 @@ Introduce a new Console API endpoint that exports all device data (including `de
 
 Three options were evaluated. Option C is the chosen approach.
 
-### Option A — Current flat structure (as stored in DB today)
+- Option A: [Legacy Flat Model (Current DB Shape)](#option-a--legacy-flat-model-current-db-shape)
+- Option B: [Nested Subsystem Model (Initial Draft)](#option-b--nested-subsystem-model-initial-draft)
+- Option C: [Refined Nested Model with Platform Split (Chosen)](#option-c--refined-nested-model-with-platform-split-chosen)
+
+### Option A — Legacy Flat Model (Current DB Shape)
 
 ```json
 {
@@ -67,7 +73,7 @@ Three options were evaluated. Option C is the chosen approach.
 
 > **Decision for Option A:** All AMT, OS, and peripheral fields are mixed into a single flat blob. As more peripherals are added (e.g. BMC, future hardware interfaces), the flat list grows unmanageably. Consumers of the export have no easy way to understand which fields belong to which subsystem without reading documentation.
 
-### Option B — Proposed nested structure (grouped for export readability)
+### Option B — Nested Subsystem Model (Initial Draft)
 
 ```json
 {
@@ -144,9 +150,9 @@ Three options were evaluated. Option C is the chosen approach.
 
 > **Decision for Option B:** Better than a flat blob, but this needs slight modifications. Things like CPU model and physical network adapters don't really belong under `os`, they're platform info. Also, calling the section `amt` is misleading since it also covers ISM devices. We took this structure and cleaned it up in Option C.
 
-### Option C — Proposed nested structure (grouped for export readability) - Proposal 2
+### Option C — Refined Nested Model with Platform Split (Chosen)
 
-> **Decision: Option C is chosen.** This is the cleaned-up version of Option B. `amt` is renamed to `me` so it works for both AMT and ISM devices. Hardware details like CPU and network adapters now live under a dedicated `platform` section instead of being lumped into `os`. Each section has a clear purpose, and adding support for new hardware down the line just means adding a new key — nothing else needs to change.
+> **Decision: Option C is chosen.** This is the cleaned-up version of Option B. `amt` is renamed to `me` so it works for both AMT and ISM devices. Detailed interface/IP data now lives under `os.network`, while `platform.adapters` provides a  adapter-name summary (`wired` and `wireless`). Each section has a clear purpose, and adding support for new hardware down the line just means adding a new key — nothing else needs to change.
 
 #### Data Grouping Overview
 
@@ -155,20 +161,55 @@ The export organizes device information into logical subsystems for clarity and 
 ```mermaid
 graph TB
     Export["Device Export Response"]
-    Export --> Metadata["Metadata<br/>exportedAt, exportedBy<br/>exportFormat, filterApplied"]
+    Export --> Metadata["Metadata<br/>exportedAt, filtersApplied<br/>swVersion"]
     Export --> Summary["Summary Statistics<br/>totalCount"]
     Export --> Data["Data Array<br/>Individual Device Records"]
 
-    Data --> Device["Device Record<br/>guid, hostname, friendlyName<br/>tags, dnsSuffix"]
+    Data --> Device["Device Record<br/>guid, hostname, friendlyName<br/>tags"]
     Device --> DeviceInfo["deviceInfo Object"]
 
     DeviceInfo --> ME["Management Engine - me<br/>AMT/ISM firmware, TLS config<br/>network settings, certificates, UPID"]
-    DeviceInfo --> OS["Operating System - os<br/>OS name, version, distro<br/>LMS Info, monitors, 802.1X"]
-    DeviceInfo --> Platform["Platform Details - platform<br/>CPU model, adapter count<br/>wired and wireless adapters"]
+    DeviceInfo --> OS["Operating System - os<br/>OS name, version, distro<br/>LMS Info, monitors, 802.1X<br/>network interfaces and IPs"]
+    DeviceInfo --> Platform["Platform Details - platform<br/>CPU model, adapter count<br/>adapter-name summary"]
     DeviceInfo --> BMC["Baseboard Mgmt - bmc<br/>High-level summary"]
 
     ME --> MENetwork["ME Network<br/>wired IP, DHCP, wireless IP"]
-    Platform --> PlatformAdapters["Adapters<br/>wired interfaces with IPs and MACs<br/>wireless IP"]
+    OS --> OSNetwork["OS Network<br/>wired interfaces with IPs and MACs<br/>wireless IP"]
+    Platform --> PlatformAdapters["Platform Adapter Summary<br/>wired adapter name<br/>wireless adapter name"]
+```
+
+#### Overall Export Response (All Groups)
+
+```json
+{
+  "metadata": {
+    "exportedAt": "2026-07-22T16:45:00Z",
+    "filtersApplied": {
+      "status": "all",
+      "tags": ["vPro", "lab"]
+    },
+    "swVersion": "console v1.38.1"
+  },
+  "summary": {
+    "totalCount": 2
+  },
+  "data": [
+    {
+      "guid": "143e4567-e89b-12d3-a456-426614174000",
+      "...": "..."
+      "deviceInfo": {
+        "...": "..."
+      }
+    },
+    {
+      "guid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+       "...": "..."
+      "deviceInfo": {
+        "...": "..."
+      }
+    }
+  ]
+}
 ```
 
 #### Example Device Record - ME Device
@@ -179,12 +220,12 @@ graph TB
   "hostname": "lab-pc-01",
   "friendlyName": "Lab PC Alpha",
   "tags": ["campus-lab", "shared-device"],
-  "dnsSuffix": "corp.example.com",
   "firstDiscovered": "2025-06-15T10:30:00Z",
   "lastSynced": "2026-07-20T14:22:15Z",
   "lastUpdated": "2026-07-20T14:22:15Z",
   "deviceInfo": {
     "me": {
+      "dnsSuffix": "corp.example.com",
       "currentMode": "Admin",
       "mebxEnabledInBIOS": true,
       "fwVersion": "16.1.32",
@@ -202,15 +243,22 @@ graph TB
       "network": {
         "wired": {
           "ipAddress": "10.0.0.12",
-          "dhcp": true,
-          "static": false
+          "dhcpEnabled": true,
+          "dhcpMode": "active",
+          "linkStatus": "up",
+          "macAddress": "AA:BB:CC:DD:EE:10"
         },
         "wireless": {
-          "ipAddress": "192.168.1.20"
+          "ipAddress": "192.168.1.20",
+          "dhcpEnabled": true,
+          "dhcpMode": "passive",
+          "linkStatus": "up",
+          "macAddress": "AA:BB:CC:DD:EE:20"
         }
       }
     },
     "os": {
+      "dnsSuffix": "vpro.demo.com",
       "name": "linux",
       "version": "6.8.0-51-generic",
       "distro": "Ubuntu 24.04 LTS",
@@ -218,27 +266,39 @@ graph TB
       "lmsVersion": "2410.5.0.0",
       "meInterfaceVersion": "16.1.25.2124",
       "monitorConnected": true,
-      "ieee8021xEnabled": false
-    },
-    "platform": {
-      "cpu": "Intel(R) Core(TM) Ultra 7 165H",
-      "ethernetAdapterCount": 2,
-      "adapters": {
+      "ieee8021xEnabled": false,
+      "network": {
         "wired": [
           {
             "name": "eth0",
             "ipAddress": "10.49.76.163",
+            "dhcpEnabled": true,
+            "linkStatus": "up",
             "macAddress": "AA:BB:CC:DD:EE:FF"
           },
           {
             "name": "eth1",
             "ipAddress": "10.49.76.164",
+            "dhcpEnabled": false,
+            "linkStatus": "up",
             "macAddress": "AA:BB:CC:DD:EE:00"
           }
         ],
         "wireless": {
-          "ipAddress": "10.0.2.25"
+          "name": "wlan0",
+          "ipAddress": "10.0.2.25",
+          "dhcpEnabled": true,
+          "linkStatus": "up",
+          "macAddress": "AA:BB:CC:DD:EE:30"
         }
+      }
+    },
+    "platform": {
+      "cpu": "Intel(R) Core(TM) Ultra 7 165H",
+      "ethernetAdapterCount": 2,
+      "adapters": {
+        "wired": "Intel Corporation Ethernet Controller I226-LM (rev 04)",
+        "wireless": "Intel Corporation Meteor Lake PCH CNVi WiFi (rev 20)"
       }
     },
     "bmc": null
@@ -258,13 +318,13 @@ For devices without Management Engine capabilities (e.g., standard Intel systems
   "hostname": "standard-pc-05",
   "friendlyName": "Standard Workstation",
   "tags": ["standard-fleet"],
-  "dnsSuffix": "corp.example.com",
   "firstDiscovered": "2025-08-10T09:15:00Z",
   "lastSynced": "2026-07-15T11:45:30Z",
   "lastUpdated": "2026-07-15T11:45:30Z",
   "deviceInfo": {
     "me": null,
     "os": {
+      "dnsSuffix": "corp.example.com",
       "name": "linux",
       "version": "6.8.0-51-generic",
       "distro": "Ubuntu 24.04 LTS",
@@ -272,25 +332,39 @@ For devices without Management Engine capabilities (e.g., standard Intel systems
       "lmsVersion": "2410.5.0.0",
       "meInterfaceVersion": "16.1.25.2124",
       "monitorConnected": true,
-      "ieee8021xEnabled": false
-    },
-    "platform": {
-      "cpu": "Intel(R) Core(TM) Ultra 7 165H",
-      "ethernetAdapterCount": 2,
-      "adapters": {
+      "ieee8021xEnabled": false,
+      "network": {
         "wired": [
           {
             "name": "eth0",
             "ipAddress": "10.49.76.163",
+            "dhcpEnabled": true,
+            "linkStatus": "up",
             "macAddress": "AA:BB:CC:DD:EE:FF"
           },
           {
             "name": "eth1",
             "ipAddress": "10.49.76.164",
+            "dhcpEnabled": false,
+            "linkStatus": "up",
             "macAddress": "AA:BB:CC:DD:EE:00"
           }
         ],
-        "wireless": null
+        "wireless": {
+          "name": "wlan0",
+          "ipAddress": "0.0.0.0",
+          "dhcpEnabled": true,
+          "linkStatus": "down",
+          "macAddress": "00:00:00:00:00:00"
+        }
+      }
+    },
+    "platform": {
+      "cpu": "Intel(R) Core(TM) Ultra 7 165H",
+      "ethernetAdapterCount": 2,
+      "adapters": {
+        "wired": "Intel Corporation 82540EM Gigabit Ethernet Controller (rev 03)",
+        "wireless": "Realtek RTL8821CE 802.11ac PCIe Wireless Network Adapter"
       }
     },
     "bmc": null
@@ -392,10 +466,10 @@ Should the response include metadata fields such as:
 
 **Sudhir:**
 
-- **Yes**, all four fields are included in the response schema.
-- `exportedAt` and `exportFormat` are **required** for auditing and schema compatibility.
-- `exportedBy` and `filterApplied` are **optional** to support scenarios where the export is run by a system service or lacks filter context.
-- This enables downstream tooling to understand *when* the export occurred, *who* initiated it, and *what filters* were applied.
+- **Yes**, these metadata fields are included in the response schema.
+- `exportedAt` and `swVersion` are **required** for auditing and version traceability.
+- `filtersApplied` is **optional** to support scenarios where the export runs without filter context.
+- This enables downstream tooling to understand *when* the export occurred, *which software version* produced it, and *what filters* were applied.
 
 ### 4. Do we need a summary section?
 
