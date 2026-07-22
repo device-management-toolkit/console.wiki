@@ -8,7 +8,7 @@
 
 ## Overview
 
-Introduce a new Console API endpoint that exports all device data (including `deviceInfo`) in JSON (and optionally CSV) format. This enables fleet operators to extract a complete snapshot of managed and discovered devices for reporting, auditing, and tooling integration.
+Introduce a new Console API endpoint that exports all device data (including `deviceInfo`) in JSON format. This enables fleet operators to extract a complete snapshot of managed and discovered devices for reporting, auditing, and tooling integration.
 
 **Endpoint:** `GET /api/v1/devices/export`
 
@@ -155,8 +155,7 @@ The export wraps all device records. Each record exposes the full `Device` and `
 ```
 GET /api/v1/devices/export
 Authorization: Bearer <token>
-Accept: application/json        (default)
-Accept: text/csv                (for CSV export)
+Accept: application/json
 ```
 
 ### Response (JSON)
@@ -775,15 +774,15 @@ For devices without Management Engine capabilities (e.g., standard Intel systems
 }
 ```
 
-#### Pagination & Filtering
+#### Filtering
 
-| Parameter | Type | Default | Max | Description |
-|-----------|------|---------|-----|-------------|
-| `limit` | integer | 25 | 100 | Number of devices per page |
-| `offset` | integer | 0 | N/A | Starting position (0-based) |
-| `tags` | string | (none) | N/A | Comma-separated list; returns devices matching ANY tag |
-| `status` | string | all | N/A | Values: `connected`, `disconnected`, `all` |
-| `discovered` | boolean | N/A | N/A | If true, returns only discovered devices |
+> **Note:** Filtering is not implemented in the initial release but is planned for a future iteration.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `tags` | string | (none) | Comma-separated list; returns devices matching ANY tag |
+| `status` | string | all | Values: `connected`, `disconnected`, `all` |
+| `discovered` | boolean | N/A | If true, returns only discovered devices |
 
 #### HTTP Endpoint Specification
 
@@ -796,7 +795,6 @@ For devices without Management Engine capabilities (e.g., standard Intel systems
 | Header | Value | Required | Notes |
 |--------|-------|----------|-------|
 | `Authorization` | Bearer `<jwt_token>` | Yes | Signed JWT; expiration enforced per `auth.jwtExpiration` |
-| `Accept` | `application/json` \| `text/csv` | No | Defaults to `application/json` if omitted; CSV support is future |
 
 **Query Example:**
 
@@ -811,7 +809,7 @@ Conforms to the JSON Schema defined above. Returns an object with `metadata`, `s
 **Error Responses:**
 
 - `401 Unauthorized` — Missing or invalid JWT token
-- `400 Bad Request` — Invalid query parameter (e.g., `limit > 100`, malformed tag list)
+- `400 Bad Request` — Invalid query parameter (e.g., malformed tag list)
 - `403 Forbidden` — Authenticated user lacks export permissions
 - `500 Internal Server Error` — Database or export generation failure
 
