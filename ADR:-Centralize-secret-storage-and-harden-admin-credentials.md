@@ -1,6 +1,7 @@
-# ADR 0001: Centralize secret storage and harden admin credentials
+# ADR: Centralize secret storage and harden admin credentials
 
 Date: 2026-07-24
+
 Related issue: https://github.com/device-management-toolkit/console/issues/1067
 
 ## Status: Created
