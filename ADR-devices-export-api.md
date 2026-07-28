@@ -445,6 +445,8 @@ The proposed JSON example includes `me.network.wired`, `me.network.wireless`, `p
   - Enhancement to `rpc amtinfo --sync` to collect detailed OS network adapter list
   - DB schema update to store the expanded OS network details in `deviceInfo`
 
+---
+
 ### 2. DB schema alignment
 
 The proposed export JSON uses a nested structure (`me.{}`, `os.{}`, `platform.{}`, `bmc.{}`), but the DB today stores `deviceInfo` as a flat JSON blob.
@@ -458,6 +460,8 @@ The proposed export JSON uses a nested structure (`me.{}`, `os.{}`, `platform.{}
 - **Strategy**: Keep the database schema flat (minimal breaking changes), and perform the nested transformation at the API layer (in the export endpoint).
 - **Responsibility**: The export API handler is responsible for mapping flat DB fields → nested JSON response. A mapping helper will document the flat→nested transformation.
 - **Future Migration Path**: If Console adopts nested `deviceInfo` at the DB level, the export API will need to evolve accordingly. This will be driven by a separate ADR when the time comes.
+
+---
 
 ### 3. Do we need export metadata?
 
@@ -474,6 +478,8 @@ Should the response include metadata fields such as:
 - `exportedAt` and `swVersion` are **required** for auditing and version traceability.
 - `filtersApplied` is **optional** to support scenarios where the export runs without filter context.
 - This enables downstream tooling to understand *when* the export occurred, *which software version* produced it, and *what filters* were applied.
+
+---
 
 ### 4. Do we need a summary section?
 
@@ -499,7 +505,7 @@ Do not reuse the existing Device DTO. It contains sensitive fields such as `mpsP
 
 Agreed, the existing `Device` entity will not be reused here. The problem is it carries `mpsPassword`, `mebxPassword`, and other credential fields that have no business appearing in an export file. A dedicated `DeviceExportDto` with an explicit allowlist is the right approach.
 
-The allowlist covers exactly what Option C defines: `guid`, `hostname`, `friendlyName`, `tags`, `tenantId`, `firstDiscovered`, `lastSynced`, `lastUpdated`, and the nested `deviceInfo` sub-objects. Nothing else gets through. The standing rule: any new field added to the device model has to be explicitly opted into `DeviceExportDto` — it is never included by default.
+The allowlist covers exactly what Option C defines: `guid`, `hostname`, `friendlyName`, `tags`, `tenantId`, `firstDiscovered`, `lastSynced`, `lastUpdated`, and the nested `deviceInfo` sub-objects. Nothing else gets through. The standing rule: any new field added to the device model has to be explicitly opted into `DeviceExportDto`. It is never included by default.
 
 ---
 
@@ -507,7 +513,7 @@ The allowlist covers exactly what Option C defines: `guid`, `hostname`, `friendl
 
 **Shradha:**
 
-`tenantId` was accidentally dropped during the Option B → Option C cleanup — it has been added back to the schema.
+`tenantId` was accidentally dropped during the Option B → Option C cleanup. It has been added back to the schema.
 
 On scoping: this is a full fleet export and it does not filter by tenant. All devices are returned in a single call regardless of `tenantId`. The field is still present on each device record so consumers can see which tenant a device belongs to and group the output accordingly.
 
@@ -531,11 +537,11 @@ Existing device APIs support pagination, but the export endpoint does not. If th
 
 Pagination was intentionally left out because this endpoint serves a different purpose than the regular device list API. When an operator hits `/export`, they want a complete snapshot of their fleet. Pagination would mean making multiple calls, stitching pages back together, and hoping nothing changed between requests which might add complexity.
 
-That said, returning an unbounded dataset is not safe either, so we will put guardrails in place: a hard cap on the number of records returned, a request timeout, and a response header that tells the client how many records are coming. If the query times out or the database throws an error mid-way, the entire response is discarded and a `503` is returned — we never send a partial export file.
+That said, returning an unbounded dataset is not safe either, so we will put guardrails in place: a hard cap on the number of records returned, a request timeout, and a response header that tells the client how many records are coming. If the query times out or the database throws an error mid-way, the entire response is discarded and a `503` is returned so that we never send a partial export file.
 
 ---
 
-### 9. have you considered server-side audit logging for exports (who exported, source IP/server, device count, timestamp, etc.)? 
+### 9. Have you considered server-side audit logging for exports (who exported, source IP/server, device count, timestamp, etc.)? 
 
 I know metadata is planned in the JSON output, but server-side logs provide a more persistent audit trail. This may be worth discussing during the demo.
 
@@ -555,4 +561,6 @@ The plan is to log each export call to the same structured logger Console alread
   | `deviceCount` | Number of records included in the export |
   | `durationMs` | Time taken to generate the export |
 
-Failed attempts — auth failures, over-limit rejections, timeouts — are also logged with an `outcome` field so they are easy to distinguish. None of this ends up in the HTTP response; it stays server-side only.
+Failed attempts like auth failures, over-limit rejections, timeouts etc. are also logged with an `outcome` field so they are easy to distinguish. None of this ends up in the HTTP response; it stays server-side only.
+
+---
