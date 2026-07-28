@@ -153,6 +153,8 @@ Three options were evaluated. Option C is the chosen approach.
 ### Option C — Refined Nested Model with Platform Split (Chosen)
 
 > **Decision: Option C is chosen.** This is the cleaned-up version of Option B. `amt` is renamed to `me` so it works for both AMT and ISM devices. Detailed interface/IP data now lives under `os.network`, while `platform.adapters` provides a  adapter-name summary (`wired` and `wireless`). Each section has a clear purpose, and adding support for new hardware down the line just means adding a new key — nothing else needs to change.
+>
+> **`tenantId` field:** `tenantId` is retained in every device record (it was present in Option A but was accidentally omitted from the early Option C draft). The export is a **full fleet export** — it is not filtered or scoped by tenant. `tenantId` is carried through as an informational field on each device record so consumers can identify which tenant a device belongs to when processing the export.
 
 #### Data Grouping Overview
 
@@ -220,6 +222,7 @@ graph TB
   "hostname": "lab-pc-01",
   "friendlyName": "Lab PC Alpha",
   "tags": ["campus-lab", "shared-device"],
+  "tenantId": "tenant1",
   "firstDiscovered": "2025-06-15T10:30:00Z",
   "lastSynced": "2026-07-20T14:22:15Z",
   "lastUpdated": "2026-07-20T14:22:15Z",
@@ -318,6 +321,7 @@ For devices without Management Engine capabilities (e.g., standard Intel systems
   "hostname": "standard-pc-05",
   "friendlyName": "Standard Workstation",
   "tags": ["standard-fleet"],
+  "tenantId": "tenant1",
   "firstDiscovered": "2025-08-10T09:15:00Z",
   "lastSynced": "2026-07-15T11:45:30Z",
   "lastUpdated": "2026-07-15T11:45:30Z",
@@ -484,3 +488,71 @@ Should the export include aggregated counts?
 
 - **Current**: Include only `totalCount` for simplicity. This is the most critical metric and unblocks the feature.
 - **Future enhancements** (Phase 2+): Add `activatedCount`, `discoveredCount`, and distribution breakdowns (`byOperatingSystem`, `byTlsMode`) once operational dashboards require them.
+
+---
+
+### 5. Export DTO — Do not reuse the existing Device DTO?
+
+Do not reuse the existing Device DTO. It contains sensitive fields such as `mpsPassword` and `mebxPassword`. Please use a dedicated export DTO with an explicit allowlist to ensure sensitive data is never exported.
+
+**Shradha:**
+
+Agreed, the existing `Device` entity will not be reused here. The problem is it carries `mpsPassword`, `mebxPassword`, and other credential fields that have no business appearing in an export file. A dedicated `DeviceExportDto` with an explicit allowlist is the right approach.
+
+The allowlist covers exactly what Option C defines: `guid`, `hostname`, `friendlyName`, `tags`, `tenantId`, `firstDiscovered`, `lastSynced`, `lastUpdated`, and the nested `deviceInfo` sub-objects. Nothing else gets through. The standing rule: any new field added to the device model has to be explicitly opted into `DeviceExportDto` — it is never included by default.
+
+---
+
+### 6. Why was tenant ID removed? It was included in Option A but is missing in Option C. Please clarify whether the export is tenant-scoped and how tenant isolation will be enforced.
+
+**Shradha:**
+
+`tenantId` was accidentally dropped during the Option B → Option C cleanup — it has been added back to the schema.
+
+On scoping: this is a full fleet export and it does not filter by tenant. All devices are returned in a single call regardless of `tenantId`. The field is still present on each device record so consumers can see which tenant a device belongs to and group the output accordingly.
+
+---
+
+### 7. Keep the export output consistent across all databases. 
+
+SQL and MongoDB should return the same fields and follow the same export schema so consumers get a consistent experience regardless of the underlying datastore.
+
+**Shradha:**
+
+Schema shaping should happen in exactly one place: the export handler. Both the SQL and MongoDB repositories just return the raw stored record, they don't shape anything. A `flatToNested` mapping function inside the export handler is responsible for converting that raw data into the final `DeviceExportDto`. This way, consumers always get the same JSON structure regardless of which database is running underneath.
+
+---
+
+### 8. Why was pagination removed? 
+
+Existing device APIs support pagination, but the export endpoint does not. If the intent is to export the full fleet, the ADR should explicitly justify this decision and define limits, large-export handling, and failure behavior. 
+
+**Shradha:**
+
+Pagination was intentionally left out because this endpoint serves a different purpose than the regular device list API. When an operator hits `/export`, they want a complete snapshot of their fleet. Pagination would mean making multiple calls, stitching pages back together, and hoping nothing changed between requests which might add complexity.
+
+That said, returning an unbounded dataset is not safe either, so we will put guardrails in place: a hard cap on the number of records returned, a request timeout, and a response header that tells the client how many records are coming. If the query times out or the database throws an error mid-way, the entire response is discarded and a `503` is returned — we never send a partial export file.
+
+---
+
+### 9. have you considered server-side audit logging for exports (who exported, source IP/server, device count, timestamp, etc.)? 
+
+I know metadata is planned in the JSON output, but server-side logs provide a more persistent audit trail. This may be worth discussing during the demo.
+
+**Shradha:**
+
+Yes, this is worth adding. 
+The plan is to log each export call to the same structured logger Console already uses. Here is what gets captured per call:
+
+  | Field | Source |
+  |---|---|
+  | `timestamp` | Server clock (UTC) |
+  | `userId` | `sub` claim from the JWT |
+  | `tenantId` | `tenantId` claim from the JWT |
+  | `sourceIp` | `X-Forwarded-For` / `RemoteAddr` (proxy-aware) |
+  | `serverHostname` | `os.hostname()` or pod name in Kubernetes |
+  | `filtersApplied` | Parsed query parameters |
+  | `deviceCount` | Number of records included in the export |
+  | `durationMs` | Time taken to generate the export |
+
+Failed attempts — auth failures, over-limit rejections, timeouts — are also logged with an `outcome` field so they are easy to distinguish. None of this ends up in the HTTP response; it stays server-side only.
