@@ -251,6 +251,7 @@ sequenceDiagram
 
 ## References
 
+- [console-auth-authz-proposal.md](./console-auth-authz-proposal) — DMT authentication & authorization architecture proposal: identity normalization middleware (recommended) and compiled-in middleware (alternative), including the DMT identity envelope, trust model, and Console/RPS implementation details
 - [MPS middleware source](https://github.com/device-management-toolkit/mps/tree/main/src/middleware)
 - [RPS middleware source](https://github.com/device-management-toolkit/rps/tree/main/src/middleware)
 - [Middleware extensibility documentation](https://device-management-toolkit.github.io/docs/2.29/Reference/middlewareExtensibility/)
