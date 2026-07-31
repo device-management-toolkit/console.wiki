@@ -27,11 +27,11 @@ This ADR separates the work into three phases so the CLI workflow can ship befor
 
 ### Authentication mode selection
 
-OAuth2/OIDC takes precedence in every deployment topology, including standalone. When `AUTH_CLIENT_ID` is non-empty, Console uses the OAuth2/OIDC path and does not load or use standalone admin credentials from the keyring, `.env`, environment, `config.yml`, or first-run enrollment flow. This makes an OAuth2 deployment deterministic and prevents a local credential source from silently overriding its configured identity provider.
+OAuth2/OIDC takes precedence in every deployment topology, including standalone. When `AUTH_CLIENT_ID` is non-empty, Console uses the OAuth2/OIDC path and does not load or use standalone admin credentials from the keyring, `.env`, environment, `config.yml`, or first-run enrollment flow. This makes an OAuth2 deployment deterministic and prevents a standalone credential source from silently overriding its configured identity provider.
 
 ### Phase 1: CLI enrollment and secure local storage
 
-Phase 1 applies only when `AUTH_CLIENT_ID` is empty. For that standalone local-authentication mode, `console run` prompts on an interactive terminal for an administrator login ID and password when no standalone credential is available. It must not echo the password. Automated deployments provide credentials through the documented source hierarchy or create them before starting Console.
+Phase 1 applies only when `AUTH_CLIENT_ID` is empty. In this standalone username/password mode, `console run` prompts on an interactive terminal for an administrator login ID and password when no standalone credential is available. It must not echo the password. Automated deployments provide credentials through the documented source hierarchy or create them before starting Console.
 
 Supported commands:
 
@@ -41,7 +41,7 @@ Supported commands:
 * `console --change-admin-password` - replace the administrator password after identity/authorization checks appropriate to the CLI context
 * `console --show-admin` - show the login ID only; never show a password or password hash
 
-Admin credentials use a dedicated keyring service name, `dmt-console`. The password is stored only as a bcrypt hash; the username and hash are separate named keyring entries. The existing encryption-key service (`device-management-toolkit`) remains unchanged and is not reused for administrator credentials.
+Admin credentials use a dedicated keyring service name, `dmt-console`. The password is stored only as a bcrypt hash. The existing encryption-key service (`device-management-toolkit`) remains unchanged and is not reused for administrator credentials.
 
 | Operating system | Keyring backend through `github.com/zalando/go-keyring` | Operational consideration |
 | --- | --- | --- |
@@ -57,19 +57,26 @@ The package is cross-platform, but the OS keyring is user and session scoped. It
 flowchart TD
 	A[console run] --> B{AUTH_CLIENT_ID configured}
 	B -->|Yes| C[Start OAuth2 OIDC mode]
-	B -->|No| D[Read username and password hash from keyring]
-	D --> E{Credentials found}
-	E -->|Yes| F[Start standalone login]
-	E -->|No| G[Prompt for login ID and password]
-	G --> H[Create bcrypt password hash]
-	H --> I[Store username and hash in dmt-console keyring]
-	I --> J{Keyring write succeeded}
-	J -->|Yes| K[Scrub admin credentials from config]
-	K --> F
-	J -->|No| L[Explain unlock or permission remediation]
-	L --> M{Plaintext config fallback confirmed}
-	M -->|Yes| N[Persist fallback with warning]
-	M -->|No| O[Do not persist credentials]
+	B -->|No| D{Keyring available}
+	D -->|Yes| E[Read username and password hash from keyring]
+	E --> F{Credentials found}
+	F -->|Yes| G[Start standalone login]
+	F -->|No| H[Resolve env file environment and config]
+	D -->|No| H
+	H --> I{Credentials found}
+	I -->|No| J[Prompt for login ID and password]
+	I -->|Yes| K{Credentials came from config}
+	K -->|No| G
+	K -->|Yes| L[Show migration summary without secret values]
+	L --> M{Operator confirms migration}
+	M -->|Yes| N{Keyring available for write}
+	N -->|Yes| O[Store username and password hash in keyring]
+	O --> P[Scrub admin credentials from config]
+	P --> G
+	N -->|No| Q[Keep config values and show remediation]
+	M -->|No| R[Keep config values and show warning]
+	J --> S[Create bcrypt password hash]
+	S --> N
 ```
 
 For standalone credential resolution, the source priority is:
@@ -80,11 +87,13 @@ For standalone credential resolution, the source priority is:
 4. `config.yml`
 5. interactive prompt, only on an interactive terminal
 
-After a successful keyring write, Console removes `auth.adminUsername` and `auth.adminPassword` from `config.yml`. `auth.jwtKey` is governed separately by the JWT-key policy below and is not moved to the local admin keyring. Other configuration values, including `auth.clientId`, `auth.issuer`, and UI OAuth settings, are not scrubbed because they are not administrator credentials.
+**Config migration confirmation:** when credentials are resolved from `config.yml`, Console shows a migration summary before making any change. The summary identifies `auth.adminUsername` and `auth.adminPassword` as the fields to be moved to the `dmt-console` keyring and then removed from `config.yml`; it never prints the password or bcrypt hash. The operator must explicitly confirm. Only after confirmation and a successful keyring write does Console scrub those two fields. `auth.jwtKey` is governed separately by the JWT-key policy below and is not moved to the `dmt-console` keyring. Other configuration values, including `auth.clientId`, `auth.issuer`, and UI OAuth settings, are not scrubbed because they are not administrator credentials.
 
-When the keyring is locked, access is denied, or no supported backend is available, Console must report that condition clearly and identify the remediation: unlock the keyring/session, grant the process access, or configure a supported shared secret store for cloud deployments. Console must not silently write plaintext. A plaintext `config.yml` fallback is permitted only after an explicit interactive confirmation and logs a warning on every startup while such values remain. Non-interactive runs fail with an actionable error instead of writing plaintext.
+**Keyring unavailable fallback:** when the keyring is missing, locked, access is denied, or no supported backend is available, Console first resolves existing credentials from `.env`, environment variables, then `config.yml`. For a locked or denied keyring, Console displays: `Unable to access the OS keyring. Unlock the keyring or sign in to the desktop session, verify this user has access, then retry.` The message includes the underlying error without exposing credentials. Console does not move or erase `config.yml` values while keyring access fails. For a new or changed credential, the operator can unlock the keyring/session, grant process access, or configure a shared secret store for cloud deployments. It never silently writes plaintext. An interactive operator may explicitly confirm a plaintext `config.yml` fallback, which logs a warning on every startup while the values remain. A non-interactive run fails with an actionable error instead of writing plaintext.
 
 Password hashing is an additional security control beyond the explicit wording of issue #1067. bcrypt protects stored passwords if a keyring export, backup, or configuration fallback is disclosed, since the original password cannot be recovered from the hash. It also supports slow, salted offline-verification resistance. The tradeoffs are that bcrypt hashes cannot be displayed or recovered, verification consumes deliberate CPU time, and a hash does not prevent online guessing; rate limiting and audit logging remain necessary.
+
+**Security note:** an actor with the same OS credential-store access as Console can replace stored values. This risk is inherent to that access level and must be controlled through OS account and keyring permissions.
 
 **Diagram: Standalone password verification**
 
@@ -159,7 +168,40 @@ The UI provides password change, password reset, and account deletion. A passwor
 * the current password from an authenticated session
 * controlled redeployment recovery when neither the registered contact method nor the current password is available
 
-OTP values are stored only as hashes. Email/SMS configuration and delivery failures must be handled before the OTP route is enabled. Redeployment recovery is a break-glass operator procedure that replaces the local administrator credentials during deployment; it is not an unauthenticated web-UI action. The UI must require explicit confirmation before deletion and must prevent deletion of the final administrator account unless the operator uses the redeployment recovery procedure.
+OTP values are stored only as hashes. Email/SMS configuration and delivery failures must be handled before the OTP recovery flow is enabled. Redeployment recovery is a break-glass operator procedure that replaces the standalone administrator credentials during deployment; it is not an unauthenticated web-UI action. The web UI permits password changes and account deletion only for the currently logged-in user's own account. Deletion requires explicit confirmation; when it would remove the only standalone sign-in credential, recovery requires redeployment.
+
+#### Proposed UI changes and expected behavior
+
+The current Angular UI already has one `/login` route and conditionally renders either the username/password form or the SSO action through `environment.useOAuth`. Phase 2 keeps this small routing surface: setup and password recovery are views within the existing login component, not separate public routes.
+
+| Route | Screen | Expected behavior |
+| --- | --- | --- |
+| `/login` | Sign in | The server selects one view: SSO action when OAuth is enabled, first-administrator setup when no standalone administrator credential exists, username/password sign-in when setup is complete, or password recovery after the user selects the reset action. |
+| `/account/security` | Account security | The currently logged-in user can change their own password or request deletion of their own account. Deletion requires explicit confirmation and the same current-password or OTP verification. |
+
+The login component must obtain its permitted view and recovery methods from the server; it must not decide whether setup is required or whether an account is delectable from client-side state. Existing `AuthGuard` protection applies to `/account/security`. The existing username/password login API remains the sign-in entry point; setup and reset use server-authorized actions from the same login flow rather than introducing public login routes. For OAuth deployments, the login component shows SSO only and standalone recovery and account-security controls are unavailable because `AUTH_CLIENT_ID` has priority.
+
+**Diagram: Proposed web UI routes and server-authorized behavior**
+
+```mermaid
+flowchart TD
+	A[User opens application] --> B{OAuth enabled}
+	B -->|Yes| C[Login shows SSO action also]
+	C --> D[Identity provider sign in]
+	D --> E[Protected application routes]
+	B -->|No| F[Server returns standalone setup state]
+	F --> G{Standalone administrator credential exists}
+	G -->|No| H[Login shows first administrator setup]
+	H --> I[Login shows username password sign in]
+	G -->|Yes| I[Login shows sign in form and reset action]
+	I --> J[Authenticated session]
+	J --> K[Account security route]
+	I --> L[Login shows password recovery]
+	L --> M{Current password or OTP verified}
+	M -->|Yes| N[Set new password]
+	K --> O{Deletion verification and confirmation}
+	O -->|Approved| P[Delete own account and sign out]
+```
 
 **Diagram: First administrator setup**
 
@@ -177,7 +219,7 @@ sequenceDiagram
 	User->>UI: Create login ID and password
 	UI->>API: Submit first administrator
 	API->>Store: Store login ID and bcrypt hash
-	API-->>UI: Disable setup route and sign in
+	API-->>UI: Show sign in view
 ```
 
 **Diagram: Password reset authorization**
@@ -189,7 +231,7 @@ flowchart TD
 	B -->|No| C{Email or mobile OTP verified}
 	C -->|Yes| E
 	C -->|No| D[Use controlled redeployment recovery]
-	D --> F[Replace local administrator credentials]
+	D --> F[Replace standalone administrator credentials]
 	E --> G[Store new bcrypt password hash]
 ```
 
@@ -197,17 +239,17 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-	A[User requests account deletion] --> B{Current password verified}
-	B -->|Yes| E[Confirm deletion and remove account]
+	A[Logged-in user requests own account deletion] --> B{Current password verified}
+	B -->|Yes| E[Confirm deletion and remove own account]
 	B -->|No| C{Email or mobile OTP verified}
 	C -->|Yes| E
 	C -->|No| D[Use controlled redeployment recovery]
-	D --> F[Replace local administrator credentials]
+	D --> F[Replace standalone administrator credentials]
 ```
 
 ### Phase 3: external identity providers and registration
 
-Phase 3 adds supported OIDC social and enterprise providers, initially Google and Facebook where deployment policy permits, alongside the standard local account flow. This provides single sign-on and lets the identity provider handle recovery for federated users. New registration is explicit and policy-controlled; it does not automatically grant administrator access. Console maps approved identity-provider claims or administrator approvals to Console roles.
+Phase 3 adds supported OIDC social and enterprise providers, initially Google and Facebook where deployment policy permits, alongside the standard username/password flow. This provides single sign-on and lets the identity provider handle recovery for externally managed users. New registration is explicit and policy-controlled; it does not automatically grant administrator access. Console maps approved identity-provider claims or administrator approvals to Console roles.
 
 **Diagram: Local and external identity provider sign-in**
 
@@ -238,24 +280,15 @@ flowchart LR
 * Requirement 3 (set/update/remove workflow): Phase 1 supplies add, remove, password-change, show-login-ID, and interactive initialization workflows.
 * Requirement 4 (supported environments): Phase 1 uses the existing cross-platform `zalando/go-keyring` integration pattern; shared deployments use their deployment platform's secret store.
 
-## Alternatives Considered
+------
+## Review Feedback (sudhir 30-july 2026)
 
-### Keep plaintext admin credentials in config only
-
-Rejected because it keeps passwords on disk in clear text and spreads secret handling across startup and login code.
-
-### Prompt for credentials on every run
-
-Rejected because it makes normal startup and automation unnecessarily cumbersome.
-
-### Manage administrator credentials only with native OS utilities
-
-Rejected as the primary workflow. Windows Credential Manager and macOS Keychain Access remain useful for inspection, recovery, and removal, but they do not give Console a portable first-run flow, consistent validation, config scrubbing, or a usable headless/cloud workflow. Console CLI/UI workflows own the application behavior; native utilities remain an operator escape hatch.
-
-### Persist a static JWT key in source, a sample configuration, or every pod
-
-Rejected because a known key allows token forgery, while a different key per pod breaks session validation across replicas. The selected deployment-specific lifecycle provides either deliberate ephemeral behavior or a single shared secret.
-
-### Move all secrets to an external secret service immediately
-
-Rejected for Phase 1 because the existing keyring integration can deliver the standalone workflow with less change. Remote secret-store support remains the intended path for shared and cloud deployments.
+1. For the OS key ring please mention that what mechanism you would be using across different OSes. For example, on Windows you would be using the Windows Credential Manager, on MacOS you would be using the Keychain, and on Linux you would be using the Secret Service API (or a fallback like a file-based keyring if the Secret Service API is not available). This ensures that users understand how their credentials are being stored securely across different platforms.
+2. Password handling as bcrypt is needed requirement w.r.t security but the issue https://github.com/device-management-toolkit/console/issues/1067 does not explicitly mention it. It would be good to clarify that this is an additional security measure being implemented to enhance the protection of admin credentials.
+3. When using OS key ring please capture the go package that would be used for keyring integration. The well known one is https://github.com/zalando/go-keyring or are there any other packages that you are considering? This will help in understanding the implementation details and any potential limitations or considerations with the chosen package.
+4. Mention the service-name that would be used for storing the credentials in the OS key ring (ex: dmt-console). This is important for users to know how to identify and manage their stored credentials within the keyring.
+5. Alternatives to this requirement "Provide a customer-usable workflow for setting, updating, and removing stored credentials. This will need some brainstorming" are not captured. In the current ADR you are proposing additional flags to console for the workflow. Have your consider the utilities provided by OS to manage these credentials? For example, on Windows, users can manage their credentials through the Credential Manager, and on MacOS, they can use the Keychain Access application. It would be good to mention these alternatives and how they compare to the proposed workflow in terms of usability and security.
+6. In the current decision logic you always take the credentials from keycloak if they are present and ignore the environment variables. Its good to clarify and capture this expectation.
+7. Capture which configurations from config.yaml are moved into the keyring and also scrubbed after successful keyring writes. This will help users understand which sensitive information is being removed from the configuration file to enhance security.
+8. Capture whether you would print a warning or a get a confirmation from the user when the credentials are stored in plain text in config.yaml.
+9. Are they scenarios to be handled when the keyring is locked/permission is denied and need to put a message to user to unlock the keyring? This is important to ensure that users are aware of any issues with accessing their stored credentials and can take appropriate action.
