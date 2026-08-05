@@ -53,8 +53,8 @@ SSD secure erase and optional SSD/Pyrite password notes:
 2. `ssdPassword` is forwarded to AMT as `RSEPassword` in BootSettingData PUT.
 3. Password is optional. Empty string means no password is set in the request payload.
 4. The upstream WSMAN package also defines `RPE_SSD_MASTER_PASSWORD` with max size 64 bytes in its RPE TLV model.
-5. Current Console flow does not use that 64-byte RPE password TLV parameter directly; it forwards `ssdPassword` via `RSEPassword` in BootSettingData PUT.
-6. Current Console code does not apply an explicit local length/ASCII validation for `ssdPassword`; enforcement is delegated to AMT behavior.
+5. Console flow does not use that 64-byte RPE password TLV parameter directly; it forwards `ssdPassword` via `RSEPassword` in BootSettingData PUT.
+6. Console code does not apply an explicit local length/ASCII validation for `ssdPassword`; enforcement is both done in the webUI and delegated to AMT behavior.
 
 OpenAPI declarations were added for both operations so the generated spec stays in sync.
 
