@@ -13,6 +13,7 @@ ADRs
 | [[ADR-middleware-extensibility]] | Accepted |
 | [[ADR-Redfish-Integration]] | Accepted |
 | [[Console Data Storage]] | Proposed |
+| [[Remote Platform Erase]] | Accepted |
 
 Developer Guides
 ---
