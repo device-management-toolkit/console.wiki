@@ -21,22 +21,20 @@ Key problems:
 * secret logic is not centralized
 * a predefined JWT key is unsafe, and JWT-key lifecycle differs between a single instance and replicated deployments
 
-This ADR separates the work into three phases so the CLI workflow can ship before the user-interface and federation work. It is a target design: the current Console code already uses `github.com/zalando/go-keyring` for the local encryption key with service name `device-management-toolkit`; the `dmt-console` admin-secret store and the new CLI options described below extend that pattern.
+This ADR covers standalone CLI credential management and secure local storage. First-login UI, password-management UI, and external identity-provider work are deferred to separate ADRs. It is a target design: the current Console code already uses `github.com/zalando/go-keyring` for the local encryption key with service name `device-management-toolkit`; the `dmt-console` admin-secret store and the new CLI options described below extend that pattern.
 
 ## Decision
 
 ### Authentication mode selection
 
-OAuth2/OIDC takes precedence in every deployment topology, including standalone. When `AUTH_CLIENT_ID` is non-empty, Console uses the OAuth2/OIDC path and does not load or use standalone admin credentials from the keyring, `.env`, environment, `config.yml`, or first-run enrollment flow. This makes an OAuth2 deployment deterministic and prevents a standalone credential source from silently overriding its configured identity provider.
+OAuth2/OIDC takes precedence in every deployment topology, including standalone. When `AUTH_CLIENT_ID` is non-empty, Console uses the OAuth2/OIDC path and does not load or use standalone admin credentials from the keyring, `.env`, environment, or `config.yml`. This makes an OAuth2 deployment deterministic and prevents a standalone credential source from silently overriding its configured identity provider.
 
-### Phase 1: CLI enrollment and secure local storage
+### Standalone CLI credential management and secure local storage
 
-Phase 1 applies only when `AUTH_CLIENT_ID` is empty. In this standalone username/password mode, `console run` prompts on an interactive terminal for an administrator login ID and password when no standalone credential is available. It must not echo the password. Automated deployments provide credentials through the documented source hierarchy or create them before starting Console.
+This workflow applies only when `AUTH_CLIENT_ID` is empty. During standalone Console startup, when no administrator credential is available from a supported source, Console interactively prompts for an administrator login ID and password without echoing the password, then stores the login ID and bcrypt password hash. Automated deployments provide credentials through the documented source hierarchy before starting Console.
 
 Supported commands:
 
-* `console run` - initialize an administrator interactively when standalone credentials are absent
-* `console --add-admin` - add or replace the standalone administrator login ID and password
 * `console --remove-admin` - remove the stored standalone administrator credentials after confirmation
 * `console --change-admin-password` - replace the administrator password after identity/authorization checks appropriate to the CLI context
 * `console --show-admin` - show the login ID only; never show a password or password hash
@@ -51,11 +49,11 @@ Admin credentials use a dedicated keyring service name, `dmt-console`. The passw
 
 The package is cross-platform, but the OS keyring is user and session scoped. It is therefore suitable for an interactive standalone installation, not as the shared source of truth for replicas or headless cloud workloads.
 
-**Diagram: Standalone credential enrollment and migration**
+**Diagram: Standalone credential resolution and migration**
 
 ```mermaid
 flowchart TD
-	A[console run] --> B{AUTH_CLIENT_ID configured}
+	A[Console startup] --> B{AUTH_CLIENT_ID configured}
 	B -->|Yes| C[Start OAuth2 OIDC mode]
 	B -->|No| D{Keyring available}
 	D -->|Yes| E[Read username and password hash from keyring]
@@ -85,7 +83,8 @@ For standalone credential resolution, the source priority is:
 2. `.env` values
 3. environment variables
 4. `config.yml`
-5. interactive prompt, only on an interactive terminal
+
+When Console startup cannot resolve credentials from these sources, it prompts the interactive operator to enroll an administrator and stores the login ID and bcrypt password hash. It does not prompt in a non-interactive session; that session fails with an actionable error instead of writing plaintext credentials.
 
 **Config migration confirmation:** when credentials are resolved from `config.yml`, Console shows a migration summary before making any change. The summary identifies `auth.adminUsername` and `auth.adminPassword` as the fields to be moved to the `dmt-console` keyring and then removed from `config.yml`; it never prints the password or bcrypt hash. The operator must explicitly confirm. Only after confirmation and a successful keyring write does Console scrub those two fields. `auth.jwtKey` is governed separately by the JWT-key policy below and is not moved to the `dmt-console` keyring. Other configuration values, including `auth.clientId`, `auth.issuer`, and UI OAuth settings, are not scrubbed because they are not administrator credentials.
 
@@ -158,113 +157,9 @@ sequenceDiagram
 
 Key rotation must be an explicit maintenance operation. For the initial implementation, rotating the shared key invalidates active sessions and rolls Console and Kong together. A later enhancement can support overlapping key IDs to permit gradual rotation.
 
-### Phase 2: first-login and password-management UI
+## Deferred Decisions
 
-Phase 2 adds a web UI for standalone deployments. It follows the first-run pattern used by Nginx Proxy Manager: when no standalone administrator exists, Console exposes only a setup route and requires the user to create the first administrator. The setup route is disabled permanently after successful enrollment.
-
-The UI provides password change, password reset, and account deletion. A password reset can use the current password from an authenticated session instead of an OTP. A reset or account deletion is authorized only after one of these verification methods succeeds:
-
-* a short-lived, single-use, rate-limited OTP delivered to the registered email address or mobile number
-* the current password from an authenticated session
-* controlled redeployment recovery when neither the registered contact method nor the current password is available
-
-OTP values are stored only as hashes. Email/SMS configuration and delivery failures must be handled before the OTP recovery flow is enabled. Redeployment recovery is a break-glass operator procedure that replaces the standalone administrator credentials during deployment; it is not an unauthenticated web-UI action. The web UI permits password changes and account deletion only for the currently logged-in user's own account. Deletion requires explicit confirmation; when it would remove the only standalone sign-in credential, recovery requires redeployment.
-
-#### Proposed UI changes and expected behavior
-
-The current Angular UI already has one `/login` route and conditionally renders either the username/password form or the SSO action through `environment.useOAuth`. Phase 2 keeps this small routing surface: setup and password recovery are views within the existing login component, not separate public routes.
-
-| Route | Screen | Expected behavior |
-| --- | --- | --- |
-| `/login` | Sign in | The server selects one view: SSO action when OAuth is enabled, first-administrator setup when no standalone administrator credential exists, username/password sign-in when setup is complete, or password recovery after the user selects the reset action. |
-| `/account/security` | Account security | The currently logged-in user can change their own password or request deletion of their own account. Deletion requires explicit confirmation and the same current-password or OTP verification. |
-
-The login component must obtain its permitted view and recovery methods from the server; it must not decide whether setup is required or whether an account is delectable from client-side state. Existing `AuthGuard` protection applies to `/account/security`. The existing username/password login API remains the sign-in entry point; setup and reset use server-authorized actions from the same login flow rather than introducing public login routes. For OAuth deployments, the login component shows SSO only and standalone recovery and account-security controls are unavailable because `AUTH_CLIENT_ID` has priority.
-
-**Diagram: Proposed web UI routes and server-authorized behavior**
-
-```mermaid
-flowchart TD
-	A[User opens application] --> B{OAuth enabled}
-	B -->|Yes| C[Login shows SSO action also]
-	C --> D[Identity provider sign in]
-	D --> E[Protected application routes]
-	B -->|No| F[Server returns standalone setup state]
-	F --> G{Standalone administrator credential exists}
-	G -->|No| H[Login shows first administrator setup]
-	H --> I[Login shows username password sign in]
-	G -->|Yes| I[Login shows sign in form and reset action]
-	I --> J[Authenticated session]
-	J --> K[Account security route]
-	I --> L[Login shows password recovery]
-	L --> M{Current password or OTP verified}
-	M -->|Yes| N[Set new password]
-	K --> O{Deletion verification and confirmation}
-	O -->|Approved| P[Delete own account and sign out]
-```
-
-**Diagram: First administrator setup**
-
-```mermaid
-sequenceDiagram
-	autonumber
-	actor User
-	participant UI as Console Web UI
-	participant API as Console API
-	participant Store as Credential store
-
-	User->>UI: Open Console
-	UI->>API: Check standalone enrollment state
-	API-->>UI: Setup-only state
-	User->>UI: Create login ID and password
-	UI->>API: Submit first administrator
-	API->>Store: Store login ID and bcrypt hash
-	API-->>UI: Show sign in view
-```
-
-**Diagram: Password reset authorization**
-
-```mermaid
-flowchart TD
-	A[User requests password reset] --> B{Current password verified}
-	B -->|Yes| E[Set new password]
-	B -->|No| C{Email or mobile OTP verified}
-	C -->|Yes| E
-	C -->|No| D[Use controlled redeployment recovery]
-	D --> F[Replace standalone administrator credentials]
-	E --> G[Store new bcrypt password hash]
-```
-
-**Diagram: Account deletion authorization**
-
-```mermaid
-flowchart TD
-	A[Logged-in user requests own account deletion] --> B{Current password verified}
-	B -->|Yes| E[Confirm deletion and remove own account]
-	B -->|No| C{Email or mobile OTP verified}
-	C -->|Yes| E
-	C -->|No| D[Use controlled redeployment recovery]
-	D --> F[Replace standalone administrator credentials]
-```
-
-### Phase 3: external identity providers and registration
-
-Phase 3 adds supported OIDC social and enterprise providers, initially Google and Facebook where deployment policy permits, alongside the standard username/password flow. This provides single sign-on and lets the identity provider handle recovery for externally managed users. New registration is explicit and policy-controlled; it does not automatically grant administrator access. Console maps approved identity-provider claims or administrator approvals to Console roles.
-
-**Diagram: Local and external identity provider sign-in**
-
-```mermaid
-flowchart LR
-	A[User] --> B{Authentication choice}
-	B --> C[Local Console account]
-	C --> D[Password or OTP recovery]
-	B --> E[Google, Facebook, or enterprise OIDC]
-	E --> F[Identity provider authentication]
-	F --> G[Validate issuer, audience, and claims]
-	G --> H[Map approved user to Console role]
-	D --> I[Console session]
-	H --> I
-```
+First-login and password-management UI, along with external identity-provider and registration behavior, are out of scope for this ADR. They require separate ADRs to establish their user journeys, recovery controls, authorization model, and deployment policy.
 
 ## Consequences
 
@@ -275,10 +170,10 @@ flowchart LR
 
 ## Issue 1067 Coverage
 
-* Requirement 1 (secure storage/retrieval without OAuth2): Phase 1 adds keyring-first standalone credential storage and retrieval.
+* Requirement 1 (secure storage/retrieval without OAuth2): this ADR adds keyring-first standalone credential storage and retrieval.
 * Requirement 2 (disable plaintext in config): successful keyring writes scrub `auth.adminUsername` and `auth.adminPassword`; plaintext fallback requires confirmation and warning.
-* Requirement 3 (set/update/remove workflow): Phase 1 supplies add, remove, password-change, show-login-ID, and interactive initialization workflows.
-* Requirement 4 (supported environments): Phase 1 uses the existing cross-platform `zalando/go-keyring` integration pattern; shared deployments use their deployment platform's secret store.
+* Requirement 3 (set/update/remove workflow): Console startup supplies interactive standalone enrollment when no credential source is available; the CLI also supplies remove, password-change, and show-login-ID workflows.
+* Requirement 4 (supported environments): this ADR uses the existing cross-platform `zalando/go-keyring` integration pattern; shared deployments use their deployment platform's secret store.
 
 ------
 ## Review Feedback (sudhir 30-july 2026)
