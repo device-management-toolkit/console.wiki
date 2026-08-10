@@ -153,8 +153,6 @@ Three options were evaluated. Option C is the chosen approach.
 ### Option C — Refined Nested Model with Platform Split (Chosen)
 
 > **Decision: Option C is chosen.** This is the cleaned-up version of Option B. `amt` is renamed to `me` so it works for both AMT and ISM devices. Detailed interface/IP data now lives under `os.network`, while `platform.adapters` provides a  adapter-name summary (`wired` and `wireless`). Each section has a clear purpose, and adding support for new hardware down the line just means adding a new key — nothing else needs to change.
->
-> **`tenantId` field:** `tenantId` is retained in every device record (it was present in Option A but was accidentally omitted from the early Option C draft). The export is a **full fleet export** — it is not filtered or scoped by tenant. `tenantId` is carried through as an informational field on each device record so consumers can identify which tenant a device belongs to when processing the export.
 
 #### Data Grouping Overview
 
@@ -378,6 +376,28 @@ For devices without Management Engine capabilities (e.g., standard Intel systems
 
 ---
 
+## Field Gap Analysis — Entities Not Currently Sent by rpc-go
+
+The Option C schema is the target shape. However, several fields it defines are **not currently collected/populated by `rpc-go` (`rpc amtinfo --sync`)** and therefore do not exist in the stored `deviceInfo` today. The list below was derived by comparing the Option C schema against the live `GET /api/v1/devices` payload from the database.
+
+### Fields NOT sent by rpc-go (gaps to close)
+
+| Group | Schema field | Status | Notes |
+|-------|--------------|--------|-------|
+| record | `lastUpdated` | Missing | Only `firstDiscovered` and `lastSynced` exist today. Needs a writer to stamp last-update time. |
+| `me` | `tlsMode` | Missing | Not collected. DB only exposes top-level `useTLS` / `allowSelfSigned`, not a resolved TLS mode string. |
+| `me` | `network.wired` (`ipAddress`, `dhcpEnabled`, `dhcpMode`, `linkStatus`, `macAddress`) | Missing | No ME wired network object today; only a single flat `ipAddress`. Requires extended ME interface collection. |
+| `me` | `network.wireless` (`ipAddress`, `dhcpEnabled`, `dhcpMode`, `linkStatus`, `macAddress`) | Missing | No ME wireless network data collected at all. |
+| `os` | `dnsSuffix` | Missing | Only a single top-level `dnsSuffix` exists; a distinct OS-reported DNS suffix is not collected. |
+| `os` | `ieee8021xEnabled` | Missing | Not collected by rpc-go. |
+| `os` | `network.wired[]` (`name`, per-interface `ipAddress`, `dhcpEnabled`, `linkStatus`, `macAddress`) | Missing | DB stores only a single `osIpAddress` string — no per-adapter list, names, MACs, or link status. Requires extended OS telemetry. |
+| `os` | `network.wireless` (`name`, `ipAddress`, `dhcpEnabled`, `linkStatus`, `macAddress`) | Missing | No OS wireless interface data collected. |
+| `platform` | `adapters.wired` (adapter name) | Missing | Adapter model/name string not collected; only `ethernetAdapterCount` exists. |
+| `platform` | `adapters.wireless` (adapter name) | Missing | Wireless adapter model/name string not collected. |
+
+
+---
+
 ## API Proposal
 
 ### Request
@@ -515,7 +535,7 @@ The allowlist covers exactly what Option C defines: `guid`, `hostname`, `friendl
 
 `tenantId` was accidentally dropped during the Option B → Option C cleanup. It has been added back to the schema.
 
-On scoping: this is a full fleet export and it does not filter by tenant. All devices are returned in a single call regardless of `tenantId`. The field is still present on each device record so consumers can see which tenant a device belongs to and group the output accordingly.
+On scoping: the export is **tenant-scoped**. Each call returns only the devices that belong to the caller's tenant, resolved from the `tenantId` claim in the JWT. Tenant isolation is enforced server-side in the repository query (a `WHERE tenant_id = ?` predicate for SQL, and the equivalent filter for MongoDB).
 
 ---
 
@@ -535,7 +555,7 @@ Existing device APIs support pagination, but the export endpoint does not. If th
 
 **Shradha:**
 
-Pagination was intentionally left out because this endpoint serves a different purpose than the regular device list API. When an operator hits `/export`, they want a complete snapshot of their fleet. Pagination would mean making multiple calls, stitching pages back together, and hoping nothing changed between requests which might add complexity.
+Pagination was intentionally left out because this endpoint serves a different purpose than the regular device list API. When an operator hits `/export`, they want a complete snapshot of their tenant's fleet. Pagination would mean making multiple calls, stitching pages back together, and hoping nothing changed between requests which might add complexity.
 
 That said, returning an unbounded dataset is not safe either, so we will put guardrails in place: a hard cap on the number of records returned, a request timeout, and a response header that tells the client how many records are coming. If the query times out or the database throws an error mid-way, the entire response is discarded and a `503` is returned so that we never send a partial export file.
 
