@@ -371,7 +371,4 @@ The environment includes `tenantId`, `tenantA`, and `tenantB`. New Tenancy folde
 - Tenant-scoped profile creation/read/delete isolation scenarios.
 - Cross-tenant `404` behavior.
 - Header/body conflict `400` behavior.
-- Malformed tenant values and the 64/65-character boundary.
-
-The patching script used to produce the collections was temporary scaffolding and was deleted;
-only the JSON artifacts are retained.
+- Malformed tenant values and the 64/65-character boundary
