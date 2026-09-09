@@ -79,6 +79,7 @@ We compute this once when `deviceInfo` is written, and store the result in the n
 
 ## Open questions
 
+- [ ] Should we denormalise all the filter & Sort parameters?
 - [ ] What should `skuType` be when neither bit is set — `""`, or an explicit `"Non-vPro"` label? (#1093 mentions "Non-vPro" as its own bucket.)
 - [ ] Do multiple `filter[...]` params AND together? Do they combine with the existing `tags`/`hostname`/`friendlyName` params on `GET /devices`?
 - [ ] What happens on a bad `sort` column name or a bad `order` value — 400, or just fall back to the default sort?
