@@ -14,19 +14,9 @@ This documentation captures the implementation introduced to support multi-tenan
   lookup helper keeps CRUD, device-management, and Explorer operations tenant-isolated without
   changing [existing feature interfaces](https://github.com/device-management-toolkit/console/blob/c28d7a3/internal/usecase/devices/interfaces.go#L52-L80).
   Detailed implementation: [§2.2](#22-design-decision-2--rest-propagation).
-3. **CIRA tenant source:** CIRA devices authenticate through APF using their GUID and MPS
-  credentials, so they cannot provide an HTTP tenant header. Resolve the device by GUID,
-  by learning the tenant from the authenticated database row, storing it on the connection, and
-  rejecting a REST caller from a different tenant with `401 Unauthorized`, matching MPS.
-  Detailed implementation: [§2.3](#23-design-decision-3--resolve-cira-devices-without-a-tenant-header).
-4. **WebSocket tenant source:** KVM, SOL, and IDE-R use a relay outside the `/api` group, and
-  browsers cannot send a custom tenant header. The implemented flow derives the tenant from
-  the redirection JWT, which is bound to the device GUID, and propagates it through request
-  context before the relay calls the device feature.
-  Detailed implementation: [§2.4](#24-design-decision-4--derive-websocket-tenancy-from-the-redirection-jwt).
-5. **API contract and test artifacts:** OpenAPI and Postman test artifacts describe and exercise the same
+3. **API contract and test artifacts:** OpenAPI and Postman test artifacts describe and exercise the same
   tenant header, validation rules, and isolation behavior as the runtime implementation.
-  Detailed implementation: [§2.5](#25-design-decision-5--keep-the-api-contract-and-test-artifacts-aligned).
+  Detailed implementation: [§2.3](#23-design-decision-3--keep-the-api-contract-and-test-artifacts-aligned).
 
 ## 2 Detailed implementation by design decision
 
@@ -298,52 +288,16 @@ This design preserves the public API surface while moving the security decision 
 boundary. No management method signature changes, no controller-specific field plumbing, and no
 EMBEDDED dependence on a tenant parameter in the service interface.
 
-#### 2.2.3 Requirement 6 — Scope AMT Explorer
+#### 2.2.3 Requirement 5 — Scope AMT Explorer
 
 The Explorer HTTP handler now passes `tenantIDFromHeader(c)` to the already tenant-aware
 `ExecuteCall` feature method. This removed the last hardcoded empty tenant in the controller
 layer. The feature interface is [`amtexplorer.Feature`](https://github.com/device-management-toolkit/console/blob/c28d7a3/internal/usecase/amtexplorer/interfaces.go#L116-L121),
 where `ExecuteCall` already accepted `tenantID`.
 
-### 2.3 Design Decision 3 — Resolve CIRA devices without a tenant header
+### 2.3 Design Decision 3 — Keep the API contract and test artifacts aligned
 
-#### 2.3.1 Requirement 5 — Make CIRA authentication tenant-aware
-
-Added `GetByGUID` to the device repository and feature, with implementations in both SQL and
-MongoDB packages. CIRA authentication now:
-
-1. Resolves the device by GUID without a tenant predicate.
-2. Verifies the MPS username and password.
-3. Learns the tenant from the authenticated device row.
-4. Stores that tenant on the CIRA connection entry.
-5. Rejects a REST caller whose tenant does not own the connection with `401`.
-
-### 2.4 Design Decision 4 — Derive WebSocket tenancy from the redirection JWT
-
-#### 2.4.1 Requirement 8 — WebSocket relay tenant context
-
-The relay is outside the `/api` group and a browser WebSocket cannot send `x-tenant-id`.
-Tenant scope is therefore established when the redirection JWT is created and consumed.
-
-`GET /api/v1/authorize/redirection/{id}` first resolves the device using the REST tenant
-context. It then adds the device tenant to the short-lived JWT using the shared
-`tenant.TenantIDClaim` claim name. The WebSocket relay validates the JWT signature and device
-binding, validates the tenant claim with the same tenant rule used by REST, and stores the
-tenant in the request context before calling `Redirect`.
-
-The existing `devices.Feature.Redirect` interface remains unchanged. Its implementation uses
-the context-scoped device lookup, so the repository applies the tenant predicate before any
-redirection connection is created.
-
-An invalid tenant claim is rejected with `403 Forbidden`, and the relay is never upgraded or
-redirected. A token without a tenant claim currently maps to the empty default tenant for
-backwards compatibility with existing tokens; introducing a distinct `ErrTenantNotResolved`
-guard remains a separate hardening change because it would alter non-HTTP/default-tenant
-behavior.
-
-### 2.5 Design Decision 5 — Keep the API contract and test artifacts aligned
-
-#### 2.5.1 Requirement 6 — Update OpenAPI
+#### 2.3.1 Requirement 6 — Update OpenAPI
 
 `protectedRouteOptions` now declares the optional `x-tenant-id` header once for every protected
 operation and documents the accepted format and `acme-corp` example. It also declares the
@@ -353,7 +307,7 @@ The generated `doc/openapi.json` is intentionally not committed because the repo
 ignores it and CI generates it. A spec test walks all operations and verifies that the header
 exists on protected routes and is absent from the two public authorization endpoints.
 
-#### 2.5.2 Requirement 7 — Update Postman collections
+#### 2.3.2 Requirement 7 — Update Postman collections
 
 Both collections now have a collection-level pre-request hook:
 
