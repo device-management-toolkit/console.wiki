@@ -23,7 +23,7 @@ Status: **Draft**
 
 ## Challenge with filter
 
-The API part is easy. The hard part is how we actually check each filter against `deviceInfo`, given we have three databases to support. #1210 hit this same wall and wrote up their thinking in a wiki ADR — worth reading: [API contract update & DB query mechanism to fetch Device Stats](https://github.com/device-management-toolkit/console/wiki/API-contract-update-&-DB-query-mechanism-to-fetch-Device-Stats). They looked at three options, and they apply just as well to `skuType`/`lmsInstalled`/`osName`:
+The hard part is how we actually check each filter against `deviceInfo`, given we have three databases to support. #1210 hit this same wall and wrote up detailed analysis in a wiki ADR — worth reading: [API contract update & DB query mechanism to fetch Device Stats](https://github.com/device-management-toolkit/console/wiki/API-contract-update-&-DB-query-mechanism-to-fetch-Device-Stats). There 3 options were looked up, and they apply just as well to `skuType`/`lmsInstalled`/`osName`:
 
 - **Denormalize.** Copy the field out of `deviceInfo` into a real column whenever a device is written; `deviceInfo` stays the source of truth. Plain SQL, no per-engine tricks, works the same on Postgres/SQLite/Mongo, and you can index it. Costs a migration plus a bit of write-path code to keep the column in sync.
 - **Query the JSON blob directly** (this is what the original ask literally described). Ruled out by the ADR: Postgres (`::jsonb ->>`) and SQLite (`json_extract`) need different syntax even though they share one code path today, and Mongo can't do this at all since `deviceinfo` is stored as a plain string, not a document — you'd need in-DB JavaScript or a schema change anyway.
