@@ -19,7 +19,7 @@ Status: **Draft**
 | `filter[osName]` | new `osname` column | string |
 | `sort` + `order` | any of the above, plus existing top-level columns (`hostname`, `friendlyName`, …) | — |
 
-#1093 also mentions Provisioned State and AMT enabled status, but those aren't in #1077. Leaving them out so we don't build more than what's asked.
+#1093 also mentions Provisioned State, that would be covered as part of currentMode.
 
 ## Challenge with filter
 
