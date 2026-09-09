@@ -1,6 +1,6 @@
 # Design notes: server-side filter/sort on `deviceInfo` fields
 
-Status: **draft — approach agreed, a few small questions left.**
+Status: **Draft**
 
 ## Where this comes from
 
