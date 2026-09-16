@@ -7,12 +7,14 @@ This documentation captures the implementation introduced to support multi-tenan
 1. **Tenant identifier format and validation:** tenant IDs must match the regular expression
   `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`. This allows 1–64 characters from `A-Z`, `a-z`, `0-9`,
   `_`, and `-(hyphen)`, with the first character required to be alphanumeric.
-  The final character may be alphanumeric or one of `_` or `-(hyphen)`; header/body conflicts
-  are rejected with a 400 response. Detailed implementation: [§2.1](#21-design-decision-1--tenant-identifier-format-and-validation).
+  The final character may be alphanumeric or one of `_` or `-(hyphen)`. Tenant scope comes
+  from the validated `x-tenant-id` header; request bodies do not provide tenant scope. Detailed
+  implementation: [§2.1](#21-design-decision-1--tenant-identifier-format-and-validation).
 2. **REST propagation:** protected REST APIs read the tenant from the `x-tenant-id` header,
-  validate it before handler execution, and store it in request context. A single scoped
-  lookup helper keeps CRUD, device-management, and Explorer operations tenant-isolated without
-  changing [existing feature interfaces](https://github.com/device-management-toolkit/console/blob/c28d7a3/internal/usecase/devices/interfaces.go#L52-L80).
+  validate it before handler execution, and expose it through middleware. Controllers pass the
+  resolved tenant explicitly to tenant-aware feature and management methods. Device lookups use
+  the tenant at the repository boundary, so the compiler-visible interface contract prevents
+  accidental omission.
   Detailed implementation: [§2.2](#22-design-decision-2--rest-propagation).
 3. **API contract and test artifacts:** OpenAPI and Postman test artifacts describe and exercise the same
   tenant header, validation rules, and isolation behavior as the runtime implementation.
@@ -49,10 +51,11 @@ handled separately as the default tenant and is allowed when no header is suppli
 The feature implementation uses this expression in the shared validator before the policy can be considered complete.
 
 - Invalid tenant values return `400 Bad Request`.
-- Validated values are placed on the request context for downstream use cases.
+- Validated values are stored by HTTP middleware and passed explicitly by controllers.
 - Header-less requests preserve the existing empty-tenant behavior on the main feature branch.
 
-The validation rule is shared with OpenAPI documentation through `tenant.Hint`, preventing the
+The validation rule is shared with OpenAPI documentation through the middleware tenant hint,
+preventing the
 runtime error message and API description from drifting apart.
 
 The format intentionally excludes whitespace, control characters, SQL-like punctuation, path
@@ -60,20 +63,19 @@ separators, and Unicode homoglyphs. This prevents visually confusing values from
 distinct composite-key identifiers. The current maximum is 64 characters and can be increased
 later if a deployment requires it.
 
-#### 2.1.2 Requirement 2 — Reject header/body tenant conflicts
+#### 2.1.2 Requirement 2 — Apply header-only tenant scope
 
 Behavior is:
 
-- Header present and body empty: header is applied.
-- Header present and body matches: request is accepted.
-- Header present and body differs: request returns `400`.
-- Header absent: the existing body value remains unchanged.
+- A valid header supplies the tenant scope for the request.
+- An invalid header returns `400 Bad Request` before the handler runs.
+- An absent header selects the default empty tenant for backwards compatibility.
 
 ### 2.2 Design Decision 2 — REST propagation
 
 #### 2.2.1 Requirement 3 — Scope tenant-aware CRUD APIs
 
-The following handlers now read the validated tenant from request context and pass it to their
+The following handlers now read the validated tenant from middleware state and pass it to their
 feature methods for list, count, get-by-name, insert, update, export, and delete operations:
 
 - `/api/v1/devices` : Devices, including list, count, tags, lookup, certificate lookup, update, and delete.
@@ -118,13 +120,12 @@ methods, approximately 45 handlers, and roughly 330 test expectations, (or)
 
 2. Storing the validated tenant in request context and using one scoped lookup helper.
 
-| | Option 1 — explicit parameters | Option 2 — context + scoped lookup (**chosen**) |
+| | Option 1 — explicit parameters (**chosen**) | Option 2 — context + scoped lookup |
 | --- | --- | --- |
 | Interface methods changed | 41 | 0 |
 | Handler call sites | ~45 | 0 |
 | Test call sites | ~330 | 0 |
-| Mock regeneration | 1237 lines | none |
-| Actual diff | ~1500 lines (est.) | **+307 / −174** |
+| Mock regeneration | required | none |
 | Missed call site | compile error | silent |
 
 **Option 1** adds `tenantID string` through every signature:
@@ -142,7 +143,8 @@ methods, approximately 45 handlers, and roughly 330 test expectations, (or)
 
 // httpapi/v1/power.go
 -  state, err := dr.d.GetPowerState(c.Request.Context(), guid)
-+  state, err := dr.d.GetPowerState(c.Request.Context(), guid, tenantIDFromHeader(c))
++  tenantID := middleware.TenantID(c)
++  state, err := dr.d.GetPowerState(c.Request.Context(), guid, tenantID)
 
 // every one of ~330 test call sites
 -  device.EXPECT().GetPowerState(context.Background(), "guid").Return(...)
@@ -151,74 +153,30 @@ methods, approximately 45 handlers, and roughly 330 test expectations, (or)
 
 …repeated 41 times, plus a 1237-line regenerated mock.
 
-##### 2.2.2.3 Chosen design (option 2)
+##### 2.2.2.3 Chosen design (option 1)
 
-A dependency-free `internal/tenant` package holds the context key and the validation rule:
+The middleware owns header extraction and validation. It stores the resolved value in Gin request
+state through `middleware.TenantID(c)`, but it does not place the tenant in `context.Context`.
+Controllers pass the tenant explicitly through the `devices.Feature` interface and its handlers.
+
+For example:
 
 ```go
-// internal/tenant/tenant.go
-package tenant
+// internal/controller/httpapi/v1/power.go
+tenantID := middleware.TenantID(c)
+state, err := r.d.GetPowerState(c.Request.Context(), guid, tenantID)
 
-const MaxLength = 64
-const Hint = "x-tenant-id must be 1-64 characters of A-Z, a-z, 0-9, underscore or hyphen"
-
-var pattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-
-type contextKey struct{}
-
-func Valid(tenantID string) bool { return tenantID == "" || pattern.MatchString(tenantID) }
-
-func WithContext(ctx context.Context, tenantID string) context.Context {
-    return context.WithValue(ctx, contextKey{}, tenantID)
-}
-
-func FromContext(ctx context.Context) string {
-    tenantID, _ := ctx.Value(contextKey{}).(string)
-
-    return tenantID
+// internal/usecase/devices/power.go
+func (uc *UseCase) GetPowerState(c context.Context, guid, tenantID string) (dto.PowerState, error) {
+  item, err := uc.repo.GetByID(c, guid, tenantID)
+  // WSMAN and response mapping continue unchanged.
 }
 ```
 
-The middleware validates once and scopes the request context:
-
-```go
-// internal/controller/httpapi/middleware/tenant.go
-func Tenant() gin.HandlerFunc {
-    return func(c *gin.Context) {
-        tenantID := c.GetHeader(TenantHeaderName)
-        if !tenant.Valid(tenantID) {
-            c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": tenant.Hint, "message": tenant.Hint})
-
-            return
-        }
-
-        // Untouched for the default tenant, so single-tenant requests carry no extra value.
-        if tenantID != "" {
-            c.Request = c.Request.WithContext(tenant.WithContext(c.Request.Context(), tenantID))
-        }
-
-        c.Next()
-    }
-}
-```
-
-The use case gains one choke point:
-
-```go
-// internal/usecase/devices/tenant.go
-func (uc *UseCase) deviceInTenant(ctx context.Context, guid string) (*entity.Device, error) {
-    return uc.repo.GetByID(ctx, guid, tenant.FromContext(ctx))
-}
-```
-
-And all 35 call sites across 14 files become a one-liner each:
-
-```go
--    item, err := uc.repo.GetByID(c, guid, "")
-+    item, err := uc.deviceInTenant(c, guid)
-```
-
-**No interface change. No handler change. No test change. No mock regeneration.**
+The tenant is threaded through all tenant-aware `devices.Feature` management methods, including
+power, boot, certificates, consent, network, wireless, KVM, redirection, and audit/event logs.
+Generated mocks and unit tests are updated with the new parameter. CIRA authentication remains
+GUID-based because a device connection does not carry an HTTP tenant header.
 
 ##### 2.2.2.4 Worked example — `GET /api/v1/amt/power/state/{guid}`
 
@@ -235,62 +193,41 @@ Flow:
 | Step | Component | Action |
 | --- | --- | --- |
 | 1 | `login.JWTAuthMiddleware` | Authenticates the caller. |
-| 2 | `middleware.Tenant` | `tenant.Valid("acme-corp")` → true. Wraps the request context: `ctx = tenant.WithContext(ctx, "acme-corp")`. |
-| 3 | `httpapi/v1/power.go` | `dr.d.GetPowerState(c.Request.Context(), guid)` — signature unchanged, carries the scoped context. |
-| 4 | `usecase/devices/power.go` | `uc.deviceInTenant(c, guid)`. |
-| 5 | `usecase/devices/tenant.go` | `tenant.FromContext(ctx)` → `"acme-corp"`; calls `uc.repo.GetByID(ctx, guid, "acme-corp")`. |
+| 2 | `middleware.ResolveTenant` | Validates `"acme-corp"` and stores it in Gin request state. |
+| 3 | `httpapi/v1/power.go` | `middleware.TenantID(c)` → `"acme-corp"`; passes it to `GetPowerState`. |
+| 4 | `usecase/devices/power.go` | Receives the explicit `tenantID` parameter. |
+| 5 | `usecase/devices` repository boundary | Calls `uc.repo.GetByID(ctx, guid, "acme-corp")`. |
 | 6 | `usecase/sqldb/device.go` | `WHERE guid = ? AND tenantid = ?` → `('4c4c...', 'acme-corp')`. |
 
-##### 2.2.2.5 Accepted downside
+##### 2.2.2.5 Why tenantID is explicit instead of in context
 
-**The dependency is invisible to the compiler.** `GetPowerState(ctx, guid)` does not advertise
-that it is tenant-scoped. A future entry point that bypasses the middleware — a background
-worker, a CLI path, the CIRA TCP handler — receives `FromContext → ""` and silently reverts to
-unscoped behaviour. Nothing fails to build.
+The Go [`context` package documentation](https://pkg.go.dev/context) says contexts carry
+deadlines, cancellation signals, and request-scoped values across API boundaries. It also
+specifically advises: “Use context Values only for request-scoped data that transits processes
+and API boundaries, not for passing optional parameters to functions.”
 
-Mitigations:
+Tenant scope is an input to a management operation, not an optional transport value hidden in
+the context. Passing it explicitly makes the dependency visible in `devices.Feature`, gives the
+compiler a chance to catch missed call sites, and makes non-HTTP callers choose a tenant rather
+than silently falling back to a context default.
 
-1. The single choke point means there is exactly **one** line to audit, not 41.
-2. Step 5 will add `ErrTenantNotResolved`, distinguishing *"the tenant is the empty string"*
-   from *"no tenant was ever set"*, so a missing middleware fails closed with a loud error
-   rather than leaking across tenants. Deferred deliberately: it is a behaviour change, and
-   step 3 is behaviour-neutral.
+The `internal/tenant` package, context key, context helpers, and device lookup helper were
+removed entirely. Version-neutral tenant extraction remains in
+`internal/controller/httpapi/middleware`, while feature interfaces own the explicit propagation
+required by their operations.
 
-##### 2.2.2.6 Why `internal/tenant` and not `usecase/devices`
+##### 2.2.2.6 Backwards compatibility
 
-Step 5 needs the same value in `profiles`, `domains`, `wificonfigs`, `ieee8021xconfigs` and
-`ciraconfigs`. Defining the key inside `usecase/devices` would have forced either five mutually
-incompatible context keys, or sibling feature packages importing `devices` purely for a context
-helper — feature-to-feature coupling that the layering is meant to prevent.
+With no header, middleware resolves the empty tenant and handlers pass `""` explicitly, preserving
+existing single-tenant behavior. When a header is present, the tenant is included in every
+tenant-aware management lookup.
 
-```text
-httpapi/middleware ─┐
-httpapi/v1         ─┼─→ internal/tenant   (no internal deps)
-usecase/devices    ─┘
-```
-
-`internal/` rather than `pkg/`: `CLAUDE.md` describes `pkg/` as reusable, no-internal-deps
-*utilities* (`db`, `logger`, `httpserver`). A tenant key is application domain, and nothing
-outside this repository should import it.
-
-The middleware likewise moved out of `httpapi/v1` into `httpapi/middleware`, because
-`router.go` mounts it on the `/api` group — covering `/api/v2/*` too — and version-neutral
-middleware should not live in a version package. Its own package (rather than `httpapi`
-itself) avoids an import cycle in the `v1` tests.
-
-##### 2.2.2.7 Backwards compatibility
-
-Step 3 is behaviour-neutral. With no header, `tenant.FromContext` returns `""` — identical to
-today's behaviour, so existing deployments continue working. The tenant filter is only applied
-when a non-empty `x-tenant-id` is present.
-
-This design preserves the public API surface while moving the security decision to the query
-boundary. No management method signature changes, no controller-specific field plumbing, and no
-EMBEDDED dependence on a tenant parameter in the service interface.
+This design makes the security decision visible at the feature interface and repository query
+boundary while keeping CIRA's GUID-only authentication flow separate from HTTP tenant scope.
 
 #### 2.2.3 Requirement 5 — Scope AMT Explorer
 
-The Explorer HTTP handler now passes `tenantIDFromHeader(c)` to the already tenant-aware
+The Explorer HTTP handler now passes `middleware.TenantID(c)` to the already tenant-aware
 `ExecuteCall` feature method. This removed the last hardcoded empty tenant in the controller
 layer. The feature interface is [`amtexplorer.Feature`](https://github.com/device-management-toolkit/console/blob/c28d7a3/internal/usecase/amtexplorer/interfaces.go#L116-L121),
 where `ExecuteCall` already accepted `tenantID`.
@@ -324,5 +261,5 @@ The environment includes `tenantId`, `tenantA`, and `tenantB`. New Tenancy folde
 - Tenant-scoped device list, read, and tag operations.
 - Tenant-scoped profile creation/read/delete isolation scenarios.
 - Cross-tenant `404` behavior.
-- Header/body conflict `400` behavior.
+- Invalid header `400` behavior and body tenant IDs being ignored.
 - Malformed tenant values and the 64/65-character boundary
