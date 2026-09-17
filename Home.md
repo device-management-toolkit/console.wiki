@@ -14,6 +14,7 @@ ADRs
 | [[ADR-Redfish-Integration]] | Accepted |
 | [[Console Data Storage]] | Proposed |
 | [[Remote Platform Erase]] | Accepted |
+| [[ADR: Centralize secret storage and harden admin credentials]] | Proposed |
 
 Developer Guides
 ---
