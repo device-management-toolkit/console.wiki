@@ -1,5 +1,3 @@
-# 1. Support Intel Trusted Endpoint Provisioning (TEP) in rpc-go
-
 Date: 2026-09-24
 
 ## Status
