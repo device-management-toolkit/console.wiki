@@ -21,7 +21,7 @@ The device side must run on the device with administrator rights, through the CS
 
 ## Decision
 
-rpc-go will support TEP, starting with the device-side primitives. The end-to-end flows will be built on top of them.
+rpc-go (v3 only) will support TEP, starting with the device-side primitives. The end-to-end flows will be built on top of them.
 
 - **CSME primitives:** rpc-go implements the TEP commands on the existing UPID HECI client in `pkg/upid`. This covers capability and support discovery, reading ownership state, time sync, voucher request, install, update and remove. It also includes the related diagnostics needed to troubleshoot activation.
 - **Exposure:** the commands are exposed to the rest of rpc-go through `amt.Interface`, like every other CSME call. They stay mockable, and callers never talk to HECI directly.
