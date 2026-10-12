@@ -9,7 +9,7 @@ Related issue: https://github.com/device-management-toolkit/console/issues/1067
 - UI should support to create new credential, credential revocation
 - Feture branch to be used for full implementation
 
-## Status: Accepted
+## Status: Proposed
 
 ## Context
 
