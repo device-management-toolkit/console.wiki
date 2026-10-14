@@ -411,4 +411,18 @@ flowchart TD
 8. Capture whether you would print a warning or a get a confirmation from the user when the credentials are stored in plain text in config.yaml. **[Addressed - 2026-09-18]**
 9. Are they scenarios to be handled when the keyring is locked/permission is denied and need to put a message to user to unlock the keyring? This is important to ensure that users are aware of any issues with accessing their stored credentials and can take appropriate action. **[Addressed - 2026-09-18]**
 
+## Ganesh Review Feedback - 10/14/2026
+
+1. **How will existing binary deployments be migrated?**
+Will credentials be moved from `config.yml` or the environment into the OS keyring only with the user's consent? Prompting or migrating credentials without the user's prior consent does not feel like the right design. What happens if they decline?
+
+2. **Could the UI setup flow be delivered with the backend changes?** The UI is the primary way customers expect to set up and use Console, so it could let them create their credentials during first-run setup. Credentials should be printed to the CLI only for headless deployments, where no UI is available. Could the UI flow be included with the backend changes rather than deferred to a later phase?
+
+3. **How will standalone Console be supported in Docker Compose?** The ADR says Console will fail to start if the OS keyring is unavailable, while Docker/Kubernetes secret-file support is deferred. Does this mean Docker Compose users will be unable to run Console with standalone authentication under this design? If not, how will Console access and persist their admin credentials? Amulethotkey is a customer using this deployment, and I want to make sure this change does not disrupt them.
+
+4. **In my opinion, the `-clean` option is not needed at this point.** Users can delete credentials directly from the OS secret store. Adding a Console-managed recovery path gives us additional security responsibilities; we can revisit it if customers ask for it.
+
+## Suggestion
+
+One option is to add a configuration setting to enable or disable storing credentials in the OS credential manager, allowing users to keep using the existing config- or environment-based approach when the keyring is unavailable or unsuitable.
 
