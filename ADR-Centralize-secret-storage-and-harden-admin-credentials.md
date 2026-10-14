@@ -410,3 +410,19 @@ flowchart TD
 7. Capture which configurations from config.yaml are moved into the keyring and also scrubbed after successful keyring writes. This will help users understand which sensitive information is being removed from the configuration file to enhance security. **[Addressed - 2026-09-18]**
 8. Capture whether you would print a warning or a get a confirmation from the user when the credentials are stored in plain text in config.yaml. **[Addressed - 2026-09-18]**
 9. Are they scenarios to be handled when the keyring is locked/permission is denied and need to put a message to user to unlock the keyring? This is important to ensure that users are aware of any issues with accessing their stored credentials and can take appropriate action. **[Addressed - 2026-09-18]**
+
+
+## Ganesh Review Feedback - 10/14/2026
+
+1. **How will existing binary deployments be migrated?**
+Will credentials be moved from `config.yml` or the environment into the OS keyring only with the user's consent? Prompting or migrating credentials without the user's prior consent does not feel like the right design. What happens if they decline?
+
+2. **How will a user configure credentials in a new headless binary deployment?** The ADR describes generating and displaying credentials, but does not explain how a user chooses or configures an initial username and password in this deployment mode.
+
+3. **How will standalone Console be supported in Docker Compose?** The ADR says Console will fail to start if the OS keyring is unavailable, while Docker/Kubernetes secret-file support is deferred. Does this mean Docker Compose users will be unable to run Console with standalone authentication under this design? If not, how will Console access and persist their admin credentials? Amulethotkey is a customer using this deployment, and I want to make sure this change does not disrupt them.
+
+4. **In my opinion, the `-clean` option is not needed at this point.** Users can delete credentials directly from the OS secret store. Adding a Console-managed recovery path gives us additional security responsibilities; we can revisit it if customers ask for it.
+
+## Suggestion
+
+Could we add a configuration option to enable or disable storing credentials in the OS credential manager? This could let users retain the existing config or environment-based approach when keyring storage is unavailable or not appropriate for their deployment. As one possible rollout, the setting could remain disabled until the UI setup flow is available, then be enabled by default in a future major version, such as Console v2. These are ideas for consideration; the default and rollout timing would need to be decided as part of the design.
