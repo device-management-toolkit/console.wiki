@@ -399,18 +399,6 @@ flowchart TD
    deferred to a separate PR. **Partially addressed.**
 
 ------
-## Review Feedback (sudhir 30-july 2026)- before discussion on kpdf, UI inclusion 
-
-1. For the OS key ring please mention that what mechanism you would be using across different OSes. For example, on Windows you would be using the Windows Credential Manager, on MacOS you would be using the Keychain, and on Linux you would be using the Secret Service API (or a fallback like a file-based keyring if the Secret Service API is not available). This ensures that users understand how their credentials are being stored securely across different platforms. **[Addressed - 2026-09-18]**
-2. Password handling as bcrypt is needed requirement w.r.t security but the issue https://github.com/device-management-toolkit/console/issues/1067 does not explicitly mention it. It would be good to clarify that this is an additional security measure being implemented to enhance the protection of admin credentials. **[Addressed - 2026-09-18]**
-3. When using OS key ring please capture the go package that would be used for keyring integration. The well known one is https://github.com/zalando/go-keyring or are there any other packages that you are considering? This will help in understanding the implementation details and any potential limitations or considerations with the chosen package. **[Addressed - 2026-09-18]**
-4. Mention the service-name that would be used for storing the credentials in the OS key ring (ex: dmt-console). This is important for users to know how to identify and manage their stored credentials within the keyring. **[Addressed - 2026-09-18]**
-5. Alternatives to this requirement "Provide a customer-usable workflow for setting, updating, and removing stored credentials. This will need some brainstorming" are not captured. In the current ADR you are proposing additional flags to console for the workflow. Have your consider the utilities provided by OS to manage these credentials? For example, on Windows, users can manage their credentials through the Credential Manager, and on MacOS, users can manage their credentials through the Keychain Access application. It would be good to mention these alternatives and how they compare to the proposed workflow in terms of usability and security. **[Addressed - 2026-09-18]**
-6. In the current decision logic you always take the credentials from keycloak if they are present and ignore the environment variables. Its good to clarify and capture this expectation. **[Addressed - 2026-09-18]**
-7. Capture which configurations from config.yaml are moved into the keyring and also scrubbed after successful keyring writes. This will help users understand which sensitive information is being removed from the configuration file to enhance security. **[Addressed - 2026-09-18]**
-8. Capture whether you would print a warning or a get a confirmation from the user when the credentials are stored in plain text in config.yaml. **[Addressed - 2026-09-18]**
-9. Are they scenarios to be handled when the keyring is locked/permission is denied and need to put a message to user to unlock the keyring? This is important to ensure that users are aware of any issues with accessing their stored credentials and can take appropriate action. **[Addressed - 2026-09-18]**
-
 ## Ganesh Review Feedback - 10/14/2026
 
 1. **How will existing binary deployments be migrated?**
@@ -426,3 +414,94 @@ Will credentials be moved from `config.yml` or the environment into the OS keyri
 
 One option is to add a configuration setting to enable or disable storing credentials in the OS credential manager, allowing users to keep using the existing config- or environment-based approach when the keyring is unavailable or unsuitable.
 
+## Sudhir Review Feedback - 10/15/2026
+
+1. In addition to Ganesh's feedback, you need to provided additional details on how the first-run standalone setup would work in both headless mode and UI mode of Console. Here's a proposal from me:
+
+### Proposed first-run bootstrap approach
+
+In Console implement a bootstrap service which gets used by both the headless mode and the UI. Access from UI is through setup REST API.
+
+- The UI checks setup status, submits the chosen credentials over HTTPS, then uses Console's existing sign-in flow;
+- The headless mode setup calls the same service directly without sending passwords over HTTP or echoing them.
+- Only the console backend can accesses the credential provider.
+- Serialize setup across processes, recheck the credential state under the lock, and report success only after durable storage; provider errors must not trigger a plaintext fallback.
+- Specify the setup API in OpenAPI.
+
+> Note : **Initial setup should be local-only:** expose its REST endpoint only on a loopback listener, not via the public listener or reverse proxy.
+
+A proposed refinement, not a change to the current PBKDF2, JWT, or CLI decisions : Consider a single versioned record for both username + password to avoid partial writes.
+
+To summarize
+**Before local initialization**
+
+- Local browser: setup form is available to an authorized operator i.e on local host.
+- Remote browser: cannot connect through the default loopback-only listener. If a network-accessible HTTPS listener is explicitly enabled, remote setup requests return `403 SETUP_LOCAL_ONLY`; the proxy must not forward them to the loopback setup listener.
+- Host-local CLI: initialization remains supported.
+
+```mermaid
+sequenceDiagram
+    actor Operator
+    participant UI as Local UI
+    participant API as Loopback setup API
+    participant CLI as Headless CLI
+    participant Service as Bootstrap service
+    participant Store as Credential provider
+    alt Local UI
+        Operator->>UI: Enter credentials and bootstrap proof
+        UI->>API: POST setup (loopback only)
+        API->>Service: Initialize
+    else Headless CLI
+        Operator->>CLI: Enter credentials
+        CLI->>Service: Initialize directly
+    end
+    Service->>Service: Authorize, lock, recheck setup state
+    Service->>Store: Store PBKDF2 hash and signing key
+    Store-->>Service: Success or error
+    alt Local UI
+        Service-->>API: Result
+        API-->>UI: Success or failure (no secrets)
+    else Headless CLI
+        Service-->>CLI: Success or failure (no secrets)
+    end
+```
+
+**After local initialization**
+
+- Local browser: sign-in page replaces setup.
+- Remote browser: sign-in is available only if remote administration is explicitly enabled over HTTPS.
+- Setup: disabled while credentials exist; subsequent local initialization attempts return `409 SETUP_ALREADY_COMPLETED` (remote attempts remain `403 SETUP_LOCAL_ONLY`). An explicit, authorized credential reset is the only path back to first-run setup.
+
+```mermaid
+sequenceDiagram
+    actor Operator
+    participant UI as Browser
+    participant API as Console API
+    participant Store as Credential provider
+    Operator->>UI: Open Console after initialization
+    alt Remote browser with default loopback-only listener
+        UI-xAPI: Cannot connect
+    else Local browser or remote administration enabled over HTTPS
+        UI->>API: GET setup status
+        API->>Store: Check credential state
+        Store-->>API: Credentials present
+        API-->>UI: Initialized, show sign-in, not setup
+        Operator->>UI: Enter username and password
+        UI->>API: POST /api/v1/authorize
+        API->>Store: Verify username and PBKDF2 hash
+        alt Valid credentials
+            API-->>UI: Authenticated session
+        else Invalid credentials
+            API-->>UI: 401 Invalid credentials
+        end
+        opt Another initialization attempt
+            alt Local request
+                UI->>API: POST setup
+                API-->>UI: 409 SETUP_ALREADY_COMPLETED
+            else Remote request
+                UI->>API: POST setup (network-accessible listener)
+                API-->>UI: 403 SETUP_LOCAL_ONLY
+            end
+        end
+    end
+```
