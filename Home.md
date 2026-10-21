@@ -14,7 +14,7 @@ ADRs
 | [[ADR-Redfish-Integration]] | Accepted |
 | [[Console Data Storage]] | Proposed |
 | [[Remote Platform Erase]] | Accepted |
-| [[ADR-Centralize secret storage and harden admin credentials]] | Proposed |
+| [[ADR-Centralize-secret-storage-and-harden-admin-credentials]] | Proposed |
 | [[ADR-devices-export-api]] | Proposed |
 | [[Support Intel Trusted Endpoint Provisioning (TEP) in rpc‐go]] | Proposed |
 
