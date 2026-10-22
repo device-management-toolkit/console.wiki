@@ -4,7 +4,7 @@ Date: 2026-10-12
 
 Related issue: https://github.com/device-management-toolkit/console/issues/1067
 
-## Status: Accepted
+## Status: Proposed
 
 ## Context
 
