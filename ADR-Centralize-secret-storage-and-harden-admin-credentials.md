@@ -246,3 +246,28 @@ Will credentials be moved from `config.yml` or the environment into the OS keyri
 See the [Architecture document](ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md#phase-2-ui-workflows)
 for the full specification of this proposal, including both sequence diagrams
 (before and after local initialization).
+
+
+## Ganesh feedback - 10/26/2026
+
+Thanks for updating the ADR. I have an idea: keep `AUTH_SECRET_BACKEND=config` as the default throughout v1.x, and change the default only after the keyring backend and UI setup are fully implemented.
+
+The perks I see are:
+
+- Existing customers keep the behavior they already rely on, without a forced change or credential migration during v1.x.
+- Customers using Docker Compose or other managed deployments can continue using config or environment credentials when an OS keyring is unavailable.
+- Customers can opt into keyring while the team completes the backend and UI setup, before keyring becomes the default for everyone.
+
+1. **Keep `AUTH_SECRET_BACKEND=config` as the default throughout v1.x.**
+
+   Customers can opt into `keyring`. Make it the default only with a future major release, such as Console v2, coordinated with the installer release and accompanied by advance notice and migration guidance.
+
+2. **Keep keyring mode isolated to the keyring.**
+
+   When `AUTH_SECRET_BACKEND=keyring` is selected, Console should check the keyring only. It should not read, import, or use credentials from `config.yml` or environment variables, and should not prompt customers to migrate those values. Avoiding fallback and migration logic reduces checks and code paths, making the behavior simpler and more predictable while leaving existing credentials untouched.
+
+   When required keyring entries are absent, use first-run credential setup in the UI. Since UI setup is deferred to Phase 2 and keyring is not yet in production or preview, continue the backend work with `config` as the v1.x default. Document the temporary Phase 1 setup path for customers who opt into keyring before the UI is available.
+
+3. **Coordinate the default change with major-version release planning.**
+
+   Use Engineering Sync to determine the timing and coordinate Console with the installer. If discovery and the rpc-go download feature are ready, include them with the security improvements in the v2 upgrade. This gives customers a clear, coordinated upgrade with multiple improvements.
