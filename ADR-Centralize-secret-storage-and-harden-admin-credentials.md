@@ -2,29 +2,37 @@
 
 Date: 2026-10-12
 
+Last revised: 2026-10-27 (see [Revision log](#revision-log))
+
 Related issue: https://github.com/device-management-toolkit/console/issues/1067
 
 Related architecture: [ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md](ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md)
 
-## Status: Accepted
+## Status: Proposed
 
 ## Context
 
 Standalone (non-OAuth2) Console deployments stored the administrator
 username, password, and JWT signing key in plaintext in `config.yml` or the
 corresponding environment variables, and compared the submitted login
-password with a plain `==`. 
+password with a plain `==`.
 
 This ADR covers, for deployments that do not use OAuth2/OIDC:
 
-* first-run administrator credential bootstrap locally
+* local first-run bootstrap of the administrator credentials
 * secure storage of those credentials in the OS keyring
 * password hashing
-* migration of any legacy plaintext `config.yml`/environment values
+* selection of the secret backend (`config` or `keyring`) and the plan for
+  changing its default
 * a credential reset and recovery workflow
 
 OAuth2/OIDC deployments are unaffected: when `AUTH_CLIENT_ID` is configured,
 Console never loads or stores standalone admin credentials.
+
+Existing deployments rely on credentials in `config.yml` or the environment,
+and some (for example Docker Compose) have no usable OS keyring. The design
+therefore adds the keyring as an opt-in backend in v1.x and does not change
+existing behavior until a coordinated major release.
 
 ## Decisions
 
@@ -37,53 +45,120 @@ credential sources and settings (keyring, config, `AUTH_SECRET_BACKEND`).
 **Rationale:** Prevents silent override of configured identity providers and
 keeps OAuth2 deployments deterministic.
 
-### 2. Primary credential storage: OS keyring
+### 2. Secure credential storage: OS keyring
 
-**Decision:** Credentials are stored in the OS keyring via
-`github.com/zalando/go-keyring` under the service name `dmt-console`, with
-two entries: `admin-username`, `admin-password-hash`.
+**Decision:** The OS keyring is the secure credential store for standalone
+Console. When the `keyring` backend is selected, the administrator credentials
+are stored only in the OS keyring (never in `config.yml` or the environment),
+via `github.com/zalando/go-keyring`, as follows:
 
-**Rationale:** OS keyring is user/session-scoped, OS-native, and does not
-require new external dependencies. Keeps credentials out of `config.yml` and
-separates secret storage from configuration files.
+* **Service name:** `dmt-console`. This is separate from the existing
+  encryption-key service (`device-management-toolkit`), which is unchanged and
+  not reused.
+* **Entries:** two entries, `admin-username` (the username) and
+  `admin-password-hash` (the PBKDF2 hash from Decision 3, which embeds its own
+  salt and iteration count). No plaintext password and no other secret, such as
+  a signing key, is stored.
+* **Startup states:**
+  * Both entries present: Console loads them and proceeds to login verification.
+  * Both entries absent: first-run setup runs (Decisions 7 and 8).
+  * Only one entry present (partial or corrupted): Console fails at startup with
+    recovery guidance and never overwrites the remaining entry. The operator
+    resolves it by deleting the entries (Decision 6).
+* **Keyring failure:** if the keyring is missing, locked, access is denied, or
+  no supported backend exists, Console fails with an actionable error. It never
+  falls back to reading or writing plaintext credentials (Decision 5).
+* **Login:** the submitted password is verified against the stored hash. The
+  stored hash and the plaintext password are never returned, logged, or
+  displayed.
+
+**Rationale:** The OS keyring is scoped to the OS user, is OS-native, and
+keeps credentials out of `config.yml`, separating secret storage from
+configuration files. Console already uses a keyring for its encryption key, so
+this adds no new class of dependency (confirm that `go-keyring` is already a
+dependency before implementation). Failing closed on partial or unavailable
+state avoids silently creating or overwriting administrator credentials. The
+username is stored in the keyring too because it is part of the credential
+set and then shares the same access controls.
+
+**Limitation:** The keyring depends on the user session. On Linux the Secret
+Service API needs a D-Bus session and an unlocked keyring, which headless
+servers, services, and containers often lack. This is why `config` remains the
+v1.x default (Decision 4). Entries are local to the host and OS user, so they
+are not shared across replicas.
 
 **Supported keyrings:**
 - Windows: Credential Manager
 - macOS: Keychain
 - Linux: Secret Service API (GNOME Keyring, KWallet)
 
+Entry names, partial-state handling, and failure behavior are specified in the
+[Architecture document](ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md#administrator-credential-storage-detailed-specification).
+
 ### 3. Password hashing: PBKDF2-HMAC-SHA256
 
 **Decision:** Passwords are hashed with PBKDF2-HMAC-SHA256 (600,000 iterations,
 16-byte salt, 32-byte hash) before storage in the keyring.
 
-**Rationale:** Go stdlib provides `crypto/pbkdf2` without additional
-dependencies. PBKDF2 with current OWASP iteration count matches bcrypt's
-security goals (one-way hashing, deliberately slow verification) while avoiding
-a new cryptographic dependency. The stored hash is never the plaintext password.
+**Rationale:** The Go standard library provides `crypto/pbkdf2` (Go 1.24 or
+later; confirm against `go.mod`) so no additional cryptographic dependency is
+needed. PBKDF2-HMAC-SHA256 is NIST-approved and 600,000 iterations is the
+current OWASP minimum for it. It provides one-way, deliberately slow hashing.
+The stored hash is never the plaintext password.
 
-### 4. Managed deployments fallback: `AUTH_SECRET_BACKEND` setting
+**Trade-off:** PBKDF2 is not memory-hard, so it resists GPU cracking less well
+than bcrypt or Argon2. Accepted to avoid a new dependency; the hash format is
+versioned so the algorithm can change later.
 
-**Decision:** Console supports `AUTH_SECRET_BACKEND=keyring|config`:
-- `keyring` (default): use OS keyring.
-- `config`: keep using `config.yml`/environment for credentials (reduced security
-  bridge for deployments without usable OS keyrings).
+### 4. Secret backend: `AUTH_SECRET_BACKEND`, default `config` throughout v1.x
 
-**Rationale:** Docker Compose and similar managed deployments have no usable OS
-keyring. This setting lets them avoid breaking on upgrade while a dedicated
-secret-file provider is deferred to a future PR. The `config` mode is logged as
-reduced-security and explicitly opt-in.
+**Decision:** Console supports `AUTH_SECRET_BACKEND=config|keyring`:
 
-### 5. Legacy plaintext migration: explicit operator confirmation
+- `config` (default throughout v1.x): credentials continue to come from
+  `config.yml`/environment, as today.
+- `keyring`: opt-in. Credentials come from the OS keyring only (Decision 5).
 
-**Decision:** When legacy plaintext credentials are detected and
-`AUTH_SECRET_BACKEND=keyring`, Console requires explicit confirmation before
-migrating:
-- Interactive startup: `y/N` prompt.
-- Unattended startup: `-confirm-legacy-migration` flag required, or startup fails.
+The default changes to `keyring` only in a future major release (for example
+Console v2), after the keyring backend and the UI first-run setup are fully
+implemented. That change is coordinated with the installer release and
+accompanied by advance notice and migration guidance. Timing is decided in
+Engineering Sync.
 
-**Rationale:** Prevents silent destructive changes to `config.yml`. Requires an
-auditable operator action for every migration.
+**Rationale:**
+
+- Existing customers keep the behavior they rely on, with no forced change or
+  credential migration during v1.x.
+- Docker Compose and other managed deployments with no usable OS keyring
+  continue to work.
+- Customers can opt into the keyring while the backend and UI setup are
+  completed.
+
+The `config` backend stores credentials in plaintext. This is the existing
+behavior and is not made safer by this ADR. Whether `config` mode logs a
+reduced-security warning is an implementation detail; it must not be exposed
+through unauthenticated endpoints.
+
+### 5. Keyring mode is isolated from config and environment
+
+**Decision:** When `AUTH_SECRET_BACKEND=keyring`, Console checks the keyring
+only. It does not read, import, or use admin credentials from `config.yml`,
+`.env`, or environment variables, does not prompt to migrate them, and does not
+modify or scrub `config.yml`. There is no fallback between backends in either
+direction.
+
+If the keyring is missing, locked, denied, or unsupported, Console fails with
+an actionable error. If the required keyring entries are absent, first-run
+setup runs (Decisions 7 and 8).
+
+**Rationale:** Removing fallback and migration logic reduces code paths and
+makes behavior predictable. Existing credentials are left untouched, and no
+operation modifies customer configuration without the customer's action. This
+supersedes the earlier design that migrated legacy plaintext values after
+operator confirmation (`-confirm-legacy-migration`), which is not implemented.
+
+**Consequence:** An operator who opts into the keyring must set up credentials
+through first-run setup and should remove the old plaintext values from
+`config.yml` themselves. Console does not do this.
 
 ### 6. Credential recovery: manual keyring deletion
 
@@ -91,116 +166,201 @@ auditable operator action for every migration.
 manually delete both keyring entries (`admin-username` and `admin-password-hash`)
 from the OS keyring using OS-native tools.
 
-**Rationale:** Avoids maintaining Console-managed recovery tooling during Phase 1.
-Phase 2 UI provides authenticated credential reset for operators who prefer a
-managed path. Manual keyring deletion is straightforward in all supported OS
-environments.
+**Rationale:** Avoids Console-managed recovery tooling (such as `console -clean`),
+which would add security responsibilities; it can be revisited if customers ask
+for it. Phase 2 UI provides authenticated password change for operators who
+know the current password. Exact per-OS commands are in the Architecture
+document.
 
-### 7. Phase 1 first-run setup: simple CLI input (temporary)
+### 7. Phase 1 first-run setup: command-line input (temporary)
 
-**Decision:** Phase 1 (before Phase 2 UI) uses a simple CLI-based setup: on
-first startup with no credentials, Console prompts the operator to enter a
-username and password via interactive CLI input. Console validates the input,
-hashes the password with PBKDF2, and stores both in the keyring.
+**Decision:** Phase 1 (before Phase 2 UI) uses a simple CLI-based setup for
+customers who opt into `keyring`: on first startup with no keyring entries,
+Console prompts the operator to enter a username and password via interactive
+CLI input. Console validates the input, hashes the password with PBKDF2, and
+stores both in the keyring. This temporary path is documented for customers
+who opt in before the UI is available. It is removed in Phase 2 (Decision 8).
 
-**Rationale:** Gets first-run initialization working without waiting for Phase 2
-UI. Minimal implementation surface. Operator chooses their own credentials
-directly during first startup.
+**Rationale:** Gets first-run initialization working without waiting for the
+Phase 2 UI. Minimal implementation surface. The operator chooses their own
+credentials.
 
 ### 8. Phase 2 first-run setup: unified bootstrap service
 
 **Decision:** Phase 2 first-run setup uses a single bootstrap service shared by
-headless CLI and UI:
-- CLI calls the service directly.
-- UI submits credentials over HTTPS to a loopback-only setup REST API backed by
-  the same service.
-- Setup is serialized with locking and recheck-before-write.
-- Setup endpoint is exposed only on loopback, never on the public listener or
-  through a reverse proxy.
+Console in headless mode and Console with the UI, not two independent code
+paths. Entering the first-time username and password at the command line
+(Decision 7) is removed in Phase 2; first-run setup is no longer an interactive
+prompt on startup.
 
-**Rationale:** Single implementation avoids code duplication and ensures
-consistency. Loopback-only endpoint prevents remote unauthenticated users from
-claiming the first admin account. Locking prevents concurrent setup races.
+* **Shared service and API:** Both modes use the same loopback setup REST API,
+  a thin wrapper over the bootstrap service. Console with the UI checks setup
+  status and submits the chosen username and password over HTTPS from the setup
+  form, then signs in through the existing sign-in flow. In headless mode there
+  is no UI, so the operator, on the Console host, calls the same setup API
+  directly (for example with `curl`). Only the Console backend process reaches
+  the keyring; neither the UI nor the API client does.
+* **Credential handling in headless mode:** The password must not be passed on
+  the `curl` command line, where it is visible in the process list and shell
+  history. Document supplying the request body from a file or standard input
+  (for example `curl --data @-`) and never logging the request body.
+* **Loopback-only exposure:** The setup endpoint is served only on a loopback
+  listener (`127.0.0.1`, `::1`), never on the public listener and never through
+  a reverse proxy. The restriction comes from which listener serves the route,
+  not from client IP or forwarded headers, because a reverse proxy on the same
+  host also connects from loopback.
+* **Serialization:** The service takes a lock that works across processes,
+  rechecks the keyring state under that lock before writing, and reports
+  success only after the write is durable. Keyring errors are reported as setup
+  failures; there is no plaintext fallback.
+* **Error contract:** If a non-loopback listener is enabled, setup requests
+  reaching it are rejected with `403 SETUP_LOCAL_ONLY` (the route is not served
+  there). A local setup request after initialization receives
+  `409 SETUP_ALREADY_COMPLETED`.
+* **After initialization:** The sign-in page replaces setup. Setup is reachable
+  again only after an authorized credential reset or manual keyring deletion
+  (Decision 6).
+* **Partial keyring state:** Same as Decision 2. Console does not overwrite the
+  remaining entry and gives recovery guidance.
+* **API specification:** The setup API is specified in OpenAPI.
+
+**Rationale:** A single implementation avoids code duplication and keeps
+behavior consistent between headless mode and the UI, and giving headless
+deployments the same setup path as the UI without an interactive prompt. Binding to loopback prevents remote
+unauthenticated users from claiming the first admin account. The lock and
+recheck prevent concurrent setup from racing, and a durable-write check avoids
+reporting success for credentials that were not stored.
+
+**Open points:** Loopback binding alone does not authenticate the caller (any
+local user or process can reach it), so whether a one-time bootstrap token is
+required is still open (see Open items). Whether the username and hash become a
+single versioned keyring record in Phase 2 is also open.
+
+Sequence diagrams (before and after initialization) and the remote-browser
+cases are in the
+[Architecture document](ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md#phase-2-ui-workflows).
 
 ## Consequences
 
-* Credentials migrate from plaintext only after explicit operator confirmation.
-* The stored hash format is `$pbkdf2$<iterations>$<salt>$<hash>`.
-* Docker Compose deployments can opt into `AUTH_SECRET_BACKEND=config` for an
-  interim bridge.
-* Phase 1 first-run setup prompts operator to enter username and password via
-  interactive CLI input on first startup (no auto-generation).
-* Phase 2 first-run setup is reachable from the UI via a loopback-only REST API;
-  the CLI continues to work; remote requests receive `403 SETUP_LOCAL_ONLY` or
-  `409 SETUP_ALREADY_COMPLETED`.
+* Existing customers see no change in v1.x unless they opt into
+  `AUTH_SECRET_BACKEND=keyring`.
+* No plaintext-to-keyring migration exists. Plaintext values in `config.yml`
+  are never read, copied, or scrubbed by keyring mode.
+* The stored hash format is `$pbkdf2$<iterations>$<hex salt>$<hex hash>`.
+* Phase 1 first-run setup prompts the operator for a username and password on
+  the command line on first startup (no auto-generation).
+* Phase 2 removes the command-line prompt. First-run setup is reachable
+  through a loopback-only REST API, used by the UI or, in headless mode, called
+  directly by the operator (for example with `curl`).
 * Username and password hash are the only credentials stored in the keyring.
-* Local keystore entries are not shared across replicas.
+* Local keyring entries are not shared across replicas.
+* The default backend change in v2 is a breaking change that needs advance
+  notice and migration guidance.
 * Repeated failed logins are not throttled by Console until login rate limiting
   ships in a separate PR.
+* In `config` mode (the v1.x default), credentials remain in plaintext.
+
+## Alternatives considered
+
+* **Keyring as the default in v1.x with automatic or confirmed migration.**
+  Rejected: forces a change on existing customers and breaks Docker Compose.
+* **bcrypt or Argon2 for password hashing.** Stronger against GPU cracking but
+  adds a dependency; PBKDF2 was chosen (Decision 3).
+* **Console-managed reset (`console -clean`).** Rejected for now (Decision 6).
+* **Dedicated secret-file provider for Docker/Kubernetes.** Deferred; `config`
+  remains the backend for these deployments until it ships.
 
 ## Phases
 
-**Phase 1 (planned):** Backend credential storage, PBKDF2 generation/verification,
-CLI bootstrap, legacy migration, and standalone login
-verification. No browser-based credential screens.
+**Phase 1 (planned):** Backend credential storage, PBKDF2 generation and
+verification, command-line first-run setup (temporary), and standalone login
+verification. No
+browser-based credential screens.
 
 **Phase 2 (planned, design specified):** First-run setup form, standalone sign-in
 form, authenticated password-change form. Uses the Phase 1 keyring and PBKDF2
-backend. Detailed design is in the
+backend, and replaces the Phase 1 command-line first-run prompt with the
+bootstrap service (Decision 8). Detailed design is in the
 [Architecture document](ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md#phase-2-ui-workflows).
+
+## Open items
+
+These are not decided by this ADR and need a decision before or during
+implementation:
+
+* **Phase 1 first-run setup when unattended.** The Phase 1 command-line prompt
+  does not work for Console running as a service with no terminal. Define the
+  behavior (for example fail with guidance) until Phase 2 provides the setup
+  API.
+* **JWT signing key.** The Context lists it as a plaintext secret, but this ADR
+  stores only the username and password hash. State whether it is out of scope
+  or how it will be stored.
+* **Bootstrap proof for Phase 2 setup.** Loopback binding does not authenticate
+  the caller (any local user or process can reach it). Decide whether a
+  one-time bootstrap token is required.
+* **Single versioned keyring record.** Whether Phase 2 replaces the two
+  entries with one record to avoid partial-write states.
 
 ## Issue 1067 Coverage
 
 1. **Support secure storage and retrieval of Console credentials for
-   deployments without OAuth2.** Standalone deployments use the OS keyring.
-   **Addressed.**
+   deployments without OAuth2.** Opt-in OS keyring backend, designed.
+   **Planned (Phase 1).**
 2. **Provide a way to disable plaintext storage of sensitive credentials in
-   `config/config.yml`.** Migration scrubs plaintext fields after explicit
-   operator confirmation and successful keystore writes. **Addressed.**
+   `config/config.yml`.** With `AUTH_SECRET_BACKEND=keyring`, Console does not
+   read admin credentials from `config.yml`; operators remove the old values
+   themselves. Plaintext remains the v1.x default. **Partially addressed.**
 3. **Provide a customer-usable workflow for setting, updating, and removing
-  stored credentials.** Phase 2 first-run setup, authenticated password change,
-  and authenticated credential reset are designed. Phase 1 recovery requires
-  manual OS keyring deletion. The UI workflow is a design target; implementation
-  is future work. **Partially addressed.**
+   stored credentials.** Phase 2 first-run setup and authenticated password
+   change are designed. Phase 1 recovery requires manual OS keyring deletion.
+   The UI workflow is a design target; implementation is future work.
+   **Partially addressed.**
 4. **Support the deployment environments currently supported by Console.**
    Windows, macOS, and Linux via OS keyring are covered. Docker/Kubernetes
-   managed deployments can use `AUTH_SECRET_BACKEND=config` as an interim
-   bridge; a dedicated secret-file provider is deferred. **Partially addressed.**
+   managed deployments keep using the `config` backend; a dedicated
+   secret-file provider is deferred. **Partially addressed.**
+
+## Revision log
+
+* 2026-10-12: Initial ADR.
+* 2026-10-21: Added `AUTH_SECRET_BACKEND`, confirmed legacy migration, and
+  the Phase 2 bootstrap service design.
+* 2026-10-26: Dropped `console -clean`; manual keyring deletion is the
+  recovery path.
+* 2026-10-27: Accepted Ganesh's 10/26 proposal: `config` is the v1.x
+  default, keyring mode is isolated, and the legacy migration (Decision 5) was
+  removed. Decision numbering is unchanged; the old "Legacy plaintext
+  migration" decision is replaced by "Keyring mode is isolated".
 
 ## Review feedback resolution
 
-Resolutions for [Ganesh's review feedback (10/14/2026)](#ganesh-review-feedback---10142026)
-and [Sudhir's review feedback (10/15/2026)](#sudhir-review-feedback---10152026):
-
-1. **Migration consent (Ganesh #1).** Adopted — migration now requires explicit
-   confirmation (interactive `y/N` or `-confirm-legacy-migration` flag).
-2. **UI setup delivered with the backend (Ganesh #2).** Not adopted — Phase 2 UI
-   remains deferred. The Phase 2 design is now fully specified (Sudhir #1), so no
-   architectural decisions remain open.
-3. **Docker Compose / managed deployments (Ganesh #3).** Adopted — new
-   `AUTH_SECRET_BACKEND=keyring|config` setting lets managed deployments
-   continue using `config.yml` as a reduced-security interim bridge.
-4. **Drop `console -clean` (Ganesh #4).** Adopted — Operators manually delete
-   keyring entries using OS-native tools; Phase 2 UI provides authenticated
-   credential reset.
-5. **Headless vs. UI bootstrap detail (Sudhir #1).** Adopted in full — a shared
-   bootstrap service, loopback-only setup API, locking with recheck-before-write,
-   `403 SETUP_LOCAL_ONLY` / `409 SETUP_ALREADY_COMPLETED` responses. The
-   single-versioned-record storage refinement is an open implementation detail
-   for Phase 2.
+1. **Migration consent (Ganesh 10/14 #1).** Superseded. Migration was first
+   gated on explicit confirmation, then removed entirely by the 10/26 proposal
+   (Decision 5). Nothing is migrated, so nothing is migrated without consent.
+2. **UI setup delivered with the backend (Ganesh 10/14 #2).** Not adopted.
+   Phase 2 UI remains deferred; the command-line path in Decision 7 covers opt-in
+   customers until then.
+3. **Docker Compose / managed deployments (Ganesh 10/14 #3).** Adopted.
+   `AUTH_SECRET_BACKEND` lets managed deployments keep using `config`; with
+   the 10/26 change that is also the default.
+4. **Drop `console -clean` (Ganesh 10/14 #4).** Adopted (Decision 6).
+5. **Headless vs. UI bootstrap detail (Sudhir 10/15 #1).** Adopted
+   (Decision 8). The single-versioned-record refinement and the bootstrap
+   proof remain open (see Open items).
+6. **Default backend and keyring isolation (Ganesh 10/26).** Adopted
+   (Decisions 4 and 5). Point 3, coordination of the default change with v2
+   planning and the installer, is an Engineering Sync action.
 
 ## Suggestions
 
-* **Make the `config` backend loud, not just logged.** Consider surfacing the
-  reduced-security mode in a `/healthz`-style status field or the UI admin
-  screen so it stays visible after startup.
-* **Give the confirmation flag blast-radius-matching docs.**
-  `-confirm-legacy-migration` is destructive (scrubs `config.yml`). Document it
-  clearly as a credential-affecting flag that requires explicit operator action.
-* **Add an explicit regression test for the 403/409 contract.** Require a test
-  that a request arriving via the public listener (even if path-identical to the
-  setup endpoint) is rejected — this is a security property, not just a routing
-  detail.
+* **Give the keyring-mode operator guidance clear docs.** Document that
+  keyring mode ignores `config.yml` credentials and that the operator must
+  remove old plaintext values.
+* **Add an explicit regression test for the setup endpoint.** A request that
+  reaches the public listener, even if path-identical to the setup endpoint,
+  must not be served. This is a security property, not just a routing detail.
+* **Do not expose backend mode on unauthenticated endpoints.** If surfacing
+  reduced-security (`config`) mode, do it in an authenticated admin view.
 
 ------
 ## Ganesh Review Feedback - 10/14/2026
@@ -208,66 +368,31 @@ and [Sudhir's review feedback (10/15/2026)](#sudhir-review-feedback---10152026):
 1. **How will existing binary deployments be migrated?**
 Will credentials be moved from `config.yml` or the environment into the OS keyring only with the user's consent? Prompting or migrating credentials without the user's prior consent does not feel like the right design. What happens if they decline?
 
-> **Resolved 10/21/2026:** Migration now requires explicit operator
-> confirmation instead of running automatically. See Decision #5 above.
+> **Resolved 10/27/2026:** Superseded by the 10/26 feedback. There is no
+> migration. See Decision 5.
 
 2. **Could the UI setup flow be delivered with the backend changes?** The UI is the primary way customers expect to set up and use Console, so it could let them create their credentials during first-run setup. Credentials should be printed to the CLI only for headless deployments, where no UI is available. Could the UI flow be included with the backend changes rather than deferred to a later phase?
 
 > **Not adopted (10/21/2026):** Phase 2 UI remains deferred. The Phase 2 UI
-> *design* is now fully specified (see Sudhir #1 below) so no architectural
-> decisions remain open for implementation.
+> *design* is specified in the Architecture document.
 
 3. **How will standalone Console be supported in Docker Compose?** The ADR says Console will fail to start if the OS keyring is unavailable, while Docker/Kubernetes secret-file support is deferred. Does this mean Docker Compose users will be unable to run Console with standalone authentication under this design? If not, how will Console access and persist their admin credentials? We have a customer using this deployment, and I want to make sure this change does not disrupt them.
 
-> **Resolved 10/21/2026:** Added `AUTH_SECRET_BACKEND=keyring|config` setting
-> (Decision #4 above). Docker Compose deployments can opt into `config` mode
-> and keep running with a reduced-security warning until the dedicated
-> secret-file provider ships.
+> **Resolved 10/27/2026:** `AUTH_SECRET_BACKEND=config` is the default
+> throughout v1.x (Decision 4), so Docker Compose deployments are unaffected.
 
 4. **In my opinion, the `-clean` option is not needed at this point.** Users can delete credentials directly from the OS secret store. Adding a Console-managed recovery path gives us additional security responsibilities; we can revisit it if customers ask for it.
 
 > **Adopted (10/26/2026):** `console -clean` is not implemented. Operators
-> manually delete both keyring entries using OS-native tools. Phase 2 UI provides
-> authenticated credential reset for a more user-friendly path.
-
-## Sudhir Review Feedback - 10/15/2026
-
-1. In addition to Ganesh's feedback, you need to provided additional details on how the first-run standalone setup would work in both headless mode and UI mode of Console. Here's a proposal from me:
-
-> **Adopted 10/21/2026, in full** (Decision #7 above). The bootstrap-service
-> design, loopback-only setup REST API, locking with recheck-before-write, and
-> explicit `403 SETUP_LOCAL_ONLY` / `409 SETUP_ALREADY_COMPLETED` responses are
-> now the specified Phase 2 design. All detailed specifications, sequence
-> diagrams, and implementation references are in the
-> [Architecture document](ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md#phase-2-ui-workflows).
-
-### Proposed first-run bootstrap approach
-
-See the [Architecture document](ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md#phase-2-ui-workflows)
-for the full specification of this proposal, including both sequence diagrams
-(before and after local initialization).
+> manually delete both keyring entries using OS-native tools.
 
 
-## Ganesh feedback - 10/26/2026
+## Ganesh Review Feedback - 10/26/2026
 
-Thanks for updating the ADR. I have an idea: keep `AUTH_SECRET_BACKEND=config` as the default throughout v1.x, and change the default only after the keyring backend and UI setup are fully implemented.
+Keep `AUTH_SECRET_BACKEND=config` as the default throughout v1.x, and change the default only after the keyring backend and UI setup are fully implemented.
 
-The perks I see are:
+1. **Keep `AUTH_SECRET_BACKEND=config` as the default throughout v1.x.** Customers can opt into `keyring`. Make it the default only with a future major release, such as Console v2, coordinated with the installer release and accompanied by advance notice and migration guidance.
+2. **Keep keyring mode isolated to the keyring.** When `keyring` is selected, Console checks the keyring only and does not read, import, or use credentials from `config.yml` or environment variables, nor prompt to migrate them. When required entries are absent, use first-run credential setup in the UI. Since UI setup is deferred to Phase 2 and keyring is not yet in production or preview, continue with `config` as the v1.x default and document the temporary Phase 1 setup path for customers who opt into keyring.
+3. **Coordinate the default change with major-version release planning.** Use Engineering Sync to determine timing and coordinate Console with the installer, possibly together with discovery and the rpc-go download feature.
 
-- Existing customers keep the behavior they already rely on, without a forced change or credential migration during v1.x.
-- Customers using Docker Compose or other managed deployments can continue using config or environment credentials when an OS keyring is unavailable.
-- Customers can opt into keyring while the team completes the backend and UI setup, before keyring becomes the default for everyone.
-
-1. **Keep `AUTH_SECRET_BACKEND=config` as the default throughout v1.x.**
-
-   Customers can opt into `keyring`. Make it the default only with a future major release, such as Console v2, coordinated with the installer release and accompanied by advance notice and migration guidance.
-
-2. **Keep keyring mode isolated to the keyring.**
-
-   When `AUTH_SECRET_BACKEND=keyring` is selected, Console should check the keyring only. It should not read, import, or use credentials from `config.yml` or environment variables, and should not prompt customers to migrate those values. Avoiding fallback and migration logic reduces checks and code paths, making the behavior simpler and more predictable while leaving existing credentials untouched.
-
-   When required keyring entries are absent, use first-run credential setup in the UI. Since UI setup is deferred to Phase 2 and keyring is not yet in production or preview, continue the backend work with `config` as the v1.x default. Document the temporary Phase 1 setup path for customers who opt into keyring before the UI is available.
-
-3. **Coordinate the default change with major-version release planning.**
-
-   Use Engineering Sync to determine the timing and coordinate Console with the installer. If discovery and the rpc-go download feature are ready, include them with the security improvements in the v2 upgrade. This gives customers a clear, coordinated upgrade with multiple improvements.
+> **Adopted 10/27/2026.** See Decisions 4 and 5.
