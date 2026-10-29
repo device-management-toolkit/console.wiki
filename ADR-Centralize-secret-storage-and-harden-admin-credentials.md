@@ -6,7 +6,7 @@ Last revised: 2026-10-27 (see [Revision log](#revision-log))
 
 Related issue: https://github.com/device-management-toolkit/console/issues/1067
 
-Related architecture: [ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md](./ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md)
+Related architecture: [[ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture]]
 
 ## Status: Proposed
 
@@ -93,7 +93,7 @@ are not shared across replicas.
 - Linux: Secret Service API (GNOME Keyring, KWallet)
 
 Entry names, partial-state handling, and failure behavior are specified in the
-[Architecture document](ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md#administrator-credential-storage-detailed-specification).
+[[ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture]].
 
 ### 3. Password hashing: PBKDF2-HMAC-SHA256
 
@@ -238,10 +238,10 @@ single versioned keyring record in Phase 2 is also open.
 
 Sequence diagrams (before and after initialization) and the remote-browser
 cases are in the
-[Architecture document](ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md#phase-2-ui-workflows).
+[Architecture document](https://github.com/device-management-toolkit/console/wiki/ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture#phase-2-ui-workflows).
 
 ## Consequences
-
+Phases
 * Existing customers see no change in v1.x unless they opt into
   `AUTH_SECRET_BACKEND=keyring`.
 * No plaintext-to-keyring migration exists. Plaintext values in `config.yml`
@@ -281,7 +281,7 @@ browser-based credential screens.
 form, authenticated password-change form. Uses the Phase 1 keyring and PBKDF2
 backend, and replaces the Phase 1 command-line first-run prompt with the
 bootstrap service (Decision 8). Detailed design is in the
-[Architecture document](ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md#phase-2-ui-workflows).
+[Architecture document](https://github.com/device-management-toolkit/console/wiki/ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture#phase-2-ui-workflows).
 
 ## Open items
 
