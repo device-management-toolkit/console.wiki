@@ -399,6 +399,7 @@ Keep `AUTH_SECRET_BACKEND=config` as the default throughout v1.x, and change the
 
 ## Review Comments - Divneil (29/Oct/2026)
 
+1. Pls define "headless mode" or share the reference to the definition of the same.
 1. **Consequences**: mentions about rate limiting. Is it part of "Console" scope or deployment scope?
 1. **Loopback-only exposure**: Why is this interface exposed for configuration. My understanding is that the username configuration is:
    - at installation/configuration time before deployment
