@@ -396,3 +396,20 @@ Keep `AUTH_SECRET_BACKEND=config` as the default throughout v1.x, and change the
 3. **Coordinate the default change with major-version release planning.** Use Engineering Sync to determine timing and coordinate Console with the installer, possibly together with discovery and the rpc-go download feature.
 
 > **Adopted 10/27/2026.** See Decisions 4 and 5.
+
+## Review Comments - Divneil (29/Oct/2026)
+
+1. **Consequences**: mentions about rate limiting. Is it part of "Console" scope or deployment scope?
+1. **Loopback-only exposure**: Why is this interface exposed for configuration. My understanding is that the username configuration is:
+   - at installation/configuration time before deployment
+   - using cli
+   - authenticated interface with older password
+
+   The loopback interface introduces a race on multi-user system. The user who accesses the URL first becomes the admin
+1. **JWTs Revocation**: In case of password change, the in-flight JWTs have to be revoked because they were issued in response to authentication using username/password
+1. **PBKDF2 Salt**: Pls state the salt will be a new crypto random number on every password storaged. It cannot be reused.
+1. `$pbkdf2$<iterations>$<hex salt>$<hex hash>` could be 
+   - `$pbkdf2` -> `$pbkdf2-sha256` for now
+   - `$<hex salt>$<hex hash>` -> `$<base64 salt>$<base 64 hash>`. base64 is generally accepted format
+
+
