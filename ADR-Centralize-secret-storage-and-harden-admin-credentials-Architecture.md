@@ -1,6 +1,6 @@
 # Architecture: Centralize secret storage and harden admin credentials
 
-**Related ADR:** [ADR-Centralize-secret-storage-and-harden-admin-credentials.md](ADR-Centralize-secret-storage-and-harden-admin-credentials.md)
+**Related ADR:** [[ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture]]
 
 **Date:** 2026-10-12
 
