@@ -6,7 +6,7 @@ Last revised: 2026-10-27 (see [Revision log](#revision-log))
 
 Related issue: https://github.com/device-management-toolkit/console/issues/1067
 
-Related architecture: [ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md](ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md)
+Related architecture: [ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md](./ADR-Centralize-secret-storage-and-harden-admin-credentials-Architecture.md)
 
 ## Status: Proposed
 
