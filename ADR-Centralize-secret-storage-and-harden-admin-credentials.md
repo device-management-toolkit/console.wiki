@@ -410,7 +410,7 @@ Overarching comment: If Phase1 is temporary and code will be removed. Why do it?
 
    The loopback interface introduces a race on multi-user system. The user who accesses the URL first becomes the admin
 1. **JWTs Revocation**: In case of password change, the in-flight JWTs have to be revoked because they were issued in response to authentication using username/password
-1. **PBKDF2 Salt**: Pls state the salt will be a new crypto random number on every password storaged. It cannot be reused.
+1. **PBKDF2 Salt**: Pls state the salt will be a new crypto random number on every password storage. It cannot be reused.
 1. `$pbkdf2$<iterations>$<hex salt>$<hex hash>` could be 
    - `$pbkdf2` -> `$pbkdf2-sha256` for now
    - `$<hex salt>$<hex hash>` -> `$<base64 salt>$<base 64 hash>`. base64 is generally accepted format
