@@ -1,7 +1,6 @@
 # ADR: Adopt ("Manage") an already-activated Discovered device
 
 - **Status:** Proposed
-- **Branch:** `feat/dashboard-device-counts`
 - **Tracking:** item 4 & 5 of https://github.com/device-management-toolkit/console/issues/1299
 
 ---
@@ -57,23 +56,24 @@ This matches the existing enterprise "add device" path (`POST /api/v1/devices` w
 
 ### 4.1 Devices page, Discovered tab (row action)
 
-![Devices page, Discovered tab with Manage row action](https://github.com/device-management-toolkit/console/wiki/ADR-adopt-discovered-device-assets/4.1-discovered-tab.png)
+<img width="1192" height="580" alt="image" src="https://github.com/user-attachments/assets/32f90bba-1d4f-4d2d-b6c4-3fc96cde197f" />
+
 
 ### 4.2 Discovered device details (side pane), eligible device
 
-![Discovered device details, eligible device](https://github.com/device-management-toolkit/console/wiki/ADR-adopt-discovered-device-assets/4.2-details-eligible.png)
+<img width="863" height="558" alt="image" src="https://github.com/user-attachments/assets/7f15f827-f4ab-4871-86db-c1aac9092571" />
 
 ### 4.3 Discovered device details (side pane), not eligible
 
-![Discovered device details, not eligible](https://github.com/device-management-toolkit/console/wiki/ADR-adopt-discovered-device-assets/4.3-details-not-eligible.png)
+<img width="861" height="556" alt="image" src="https://github.com/user-attachments/assets/f9a42a30-aee5-4662-9621-0b4ff7f90cb8" />
 
 ### 4.4 Manage dialog
 
-![Manage dialog](https://github.com/device-management-toolkit/console/wiki/ADR-adopt-discovered-device-assets/4.4-manage-dialog.png)
+<img width="864" height="561" alt="image" src="https://github.com/user-attachments/assets/978381ca-18f3-44a4-99ad-43aaa540efcc" />
 
 ### 4.5 After success
 
-![After success](https://github.com/device-management-toolkit/console/wiki/ADR-adopt-discovered-device-assets/4.5-after-success.png)
+<img width="867" height="328" alt="image" src="https://github.com/user-attachments/assets/e3c9dba6-f677-48a9-8470-c60e177ec188" />
 
 ## 5. Decision
 
