@@ -148,3 +148,15 @@ and Discovered means "found on the network, not yet adopted". This raises two ca
 | Device added from the UI that was **never discovered** | Managed or Discovered? |
 | Device added from the UI that **discovery later finds** (same GUID) | Duplicate in Discovered? |
 | Device in **Discovered** that the user then adds through Add Device (same GUID) | Move or duplicate? |
+
+
+## Review Feedback
+
+### Feedback from Sudhir ( 03-Nov-2026)
+
+1. I agree that the open questions need to be clarified and resolved before finalizing the adoption flow.
+2. Today, RPC-GO 3.x with profile-based activation can add a device to Console using the command below. Console then holds the device credentials, so OOBM operations (inventory, KVM, SOL and others) work immediately. Because the user explicitly added the device through RPC-GO, it should go directly to the Managed tab and never appear in Discovered.
+
+```bash
+$RPC_BINARY activate --url "https://$CONSOLE_IP:8181/api/v1/admin/profiles/export/$PROFILE_NAME?domainName=$DOMAIN_NAME"  --auth-username $CONSOLE_USER  --auth-password $CONSOLE_PASS -n --skip-amt-cert-check
+```
