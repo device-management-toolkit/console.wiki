@@ -140,3 +140,9 @@ This runs once when `deviceInfo` is written and the result is stored in the
 - [ ] Denormalize every filter/sort field, or only the ones inside `deviceInfo`?
 - [ ] Invalid `sort` column or `order` value — return 400, or fall back to the default sort?
 
+## Current UI behavior
+
+* Search filters only the currently loaded page, client-side.
+* Tag selection is sent to the API with the active tab filter.
+* The API currently applies only one filter; tag and tab filters do not combine.
+* The active tab is the selected Managed or Discovered tab. You can select multiple tags; they’re sent together and match any selected tag by default. Currently, when tags are selected, the API ignores the active tab filter.
