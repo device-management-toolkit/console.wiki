@@ -30,8 +30,11 @@ and is not reused for administrator credentials.
 **Hash format**, implemented in `pkg/secrets/pbkdf2.go`:
 
 ```
-$pbkdf2$<iterations>$<hex(salt)>$<hex(hash)>
+$pbkdf2-sha256$<iterations>$<hex(salt)>$<hex(hash)>
 ```
+
+The literal `$pbkdf2-sha256$` prefix identifies the PBKDF2-HMAC-SHA256
+variant; it is part of the stored format and must be validated during parsing.
 
 **Field specifications:**
 
@@ -59,9 +62,10 @@ Parsing rejects any hash whose iteration count falls outside `[600,000, 10,000,0
   from a plaintext password.
 * `VerifyPBKDF2Hash(password, hash string) bool` - verify a submitted password
   against a stored hash.
-* `IsPBKDF2Hash(hash string) bool` - detect whether a value is in PBKDF2 format.
+* `IsPBKDF2Hash(hash string) bool` - detect whether a value uses the
+  `$pbkdf2-sha256$` format.
 * `parsePBKDF2Hash(hash string) (iterations, salt, hash []byte, error)` -
-  internal parser with bounds validation.
+  internal parser that validates the format prefix, fields, and iteration bounds.
 
 ## Phase 1: Initial backend
 
@@ -195,7 +199,7 @@ implicit fallback. See ADR Decision 4.
 
 ```mermaid
 flowchart TD
-	A[Login submission] --> B["Load admin-password-hash: $pbkdf2$iterations$salt$hash"]
+	A[Login submission] --> B["Load admin-password-hash: $pbkdf2-sha256$iterations$salt$hash"]
 	B --> C[Parse iterations, salt, and hash]
 	C --> D{Valid format and iterations within allowed bounds}
 	D -->|No| G[Reject login]
@@ -229,10 +233,16 @@ Phase 2.
 
 **Architecture:**
 
-* **UI workflow:** The UI checks setup status via a REST endpoint, submits the
-  chosen username/password over HTTPS to a setup API, and then uses Console's
-  existing sign-in flow to establish a session. The UI never talks to the
-  credential provider directly.
+* **UI workflow:** When no credentials are present, Console prints a
+  short-lived, single-use setup token to its CLI. The operator enters the new
+  username, password, password confirmation, and CLI token in one local setup
+  form and submits them together over HTTPS. The backend validates the token
+  and credentials before storing the username and password hash. There is no
+  separate token-to-cookie step. On success, the UI shows confirmation, clears
+  setup state, and returns to sign-in with the user logged out; no authenticated
+  session is issued by setup. On failure, the UI shows an error. The token is
+  not written to application logs or included in URLs. The UI never talks to
+  the credential provider directly.
 * **Headless mode workflow:** Console in headless mode has no UI, so the
   operator, on the Console host, calls the same loopback setup REST API
   directly (for example with `curl`). The request body must come from a file or
@@ -250,6 +260,10 @@ Phase 2.
 * **OpenAPI:** The setup API is specified in OpenAPI.
 * **Storage:** Username and password hash are written to the keyring; no other
   credentials (e.g., signing keys) are stored here.
+* **Token boundary:** The CLI token authorizes only initial browser setup and
+  is invalidated on success or expiration. It is not an authenticated user
+  session and does not replace loopback-only exposure. Headless setup continues
+  to use the loopback API directly.
 
 **Security property: loopback-only during initialization:**
 
@@ -274,8 +288,13 @@ The system is waiting for credential provisioning.
 
 **Local browser (via loopback):**
 - Setup form is available to an operator connecting via `localhost` or `127.0.0.1`.
-- Operator enters username, password, and password confirmation.
-- Form is submitted to the loopback setup API endpoint.
+- When credentials are absent, Console prints a short-lived, single-use setup
+  token to its CLI.
+- Operator enters the new username, password, password confirmation, and CLI
+  token in the same setup form.
+- The form submits the credentials and token together to the loopback setup API.
+- Success shows confirmation and returns to sign-in with the user logged out.
+  Failure shows an error.
 
 **Remote browser (via public network):**
 - Cannot reach the default loopback-only listener.
@@ -289,6 +308,29 @@ The system is waiting for credential provisioning.
   example with `curl`), supplying the username and password from a file or
   standard input.
 
+**First-run setup flowchart**
+
+```mermaid
+flowchart TD
+    A[Credentials are not initialized] --> B{Setup source}
+    B -->|Local browser| C[Console prints one-time setup token to CLI]
+    C --> D[Enter new username, password, confirmation, and CLI token]
+    D --> F[Submit credentials and token together]
+    F --> G{Token and credentials valid}
+    G -->|No| X[Reject setup request]
+    G -->|Yes| H[Lock and recheck keyring state]
+    B -->|Headless operator| V[POST credentials from file or stdin to loopback API]
+    V --> H
+    B -->|Remote request| R[Reject with 403 SETUP_LOCAL_ONLY]
+    H --> K{Keyring entries both absent}
+    K -->|No| L[Reject and provide recovery guidance]
+    K -->|Yes| M[Store username and PBKDF2 hash]
+    M --> N{Keyring write is durable}
+    N -->|No| O[Report setup failure]
+    N -->|Yes| P[Invalidate setup token and clear setup state]
+    P --> Q[Show success; return to sign-in logged out]
+```
+
 **Sequence diagram: before local initialization**
 
 ```mermaid
@@ -300,19 +342,27 @@ sequenceDiagram
     participant Service as Bootstrap service
     participant Store as Credential provider
     alt Local UI
-        Operator->>UI: Enter credentials and bootstrap proof
-        UI->>API: POST setup (loopback only)
+        Service-->>Operator: Print short-lived bootstrap token to CLI
+        Operator->>UI: Enter new credentials, confirmation, and CLI token
+        UI->>API: POST credentials and token together (loopback only)
     else Headless mode
         Operator->>Curl: Provide credentials (file or stdin)
         Curl->>API: POST setup (loopback only)
     end
-    API->>Service: Initialize
+    API->>Service: Validate credentials and UI token; initialize
     Service->>Service: Authorize, lock, recheck setup state
     Service->>Store: Store username and PBKDF2 hash
     Store-->>Service: Success or error
     Service-->>API: Result
     alt Local UI
-        API-->>UI: Success or failure (no secrets)
+        alt Setup succeeds
+            Service->>Service: Invalidate setup token
+            API-->>UI: Setup success (no authenticated session)
+            UI-->>Operator: Show success; clear setup state; return to sign-in logged out
+        else Setup fails
+            API-->>UI: Setup error (no secrets)
+            UI-->>Operator: Show error
+        end
     else Headless mode
         API-->>Curl: Success or failure (no secrets)
     end

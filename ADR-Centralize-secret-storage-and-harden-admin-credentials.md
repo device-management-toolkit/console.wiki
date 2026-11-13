@@ -26,6 +26,10 @@ This ADR covers, for deployments that do not use OAuth2/OIDC:
   changing its default
 * a credential reset and recovery workflow
 
+The JWT signing key is explicitly out of scope. This ADR does not change its
+existing configuration/environment handling or store it in the `dmt-console`
+keyring service; its storage and lifecycle remain as they are today.
+
 OAuth2/OIDC deployments are unaffected: when `AUTH_CLIENT_ID` is configured,
 Console never loads or stores standalone admin credentials.
 
@@ -99,6 +103,8 @@ Entry names, partial-state handling, and failure behavior are specified in the
 
 **Decision:** Passwords are hashed with PBKDF2-HMAC-SHA256 (600,000 iterations,
 16-byte salt, 32-byte hash) before storage in the keyring.
+The stored representation uses the `$pbkdf2-sha256$` prefix to identify the
+algorithm.
 
 **Rationale:** The Go standard library provides `crypto/pbkdf2` (Go 1.24 or
 later; confirm against `go.mod`) so no additional cryptographic dependency is
@@ -196,10 +202,21 @@ prompt on startup.
 * **Shared service and API:** Both modes use the same loopback setup REST API,
   a thin wrapper over the bootstrap service. Console with the UI checks setup
   status and submits the chosen username and password over HTTPS from the setup
-  form, then signs in through the existing sign-in flow. In headless mode there
+  form, then returns to sign-in after successful setup. In headless mode there
   is no UI, so the operator, on the Console host, calls the same setup API
   directly (for example with `curl`). Only the Console backend process reaches
   the keyring; neither the UI nor the API client does.
+* **Temporary UI bootstrap token:** When no credentials are present, Console
+  prints a short-lived, single-use setup token to its CLI. The operator enters
+  the new username, password, password confirmation, and CLI token in the same
+  local setup form and submits them together over HTTPS. The backend validates
+  the token and credentials before storing the username and password hash.
+  There is no separate token-to-cookie step. On success, the token is
+  invalidated, the UI shows confirmation, clears setup state, and returns to
+  sign-in with the user logged out. On failure, the UI shows an error without
+  reporting setup success. The token is not an authenticated user session and
+  is never written to application logs or included in URLs. Headless setup
+  continues to use the loopback API directly.
 * **Credential handling in headless mode:** The password must not be passed on
   the `curl` command line, where it is visible in the process list and shell
   history. Document supplying the request body from a file or standard input
@@ -231,10 +248,12 @@ unauthenticated users from claiming the first admin account. The lock and
 recheck prevent concurrent setup from racing, and a durable-write check avoids
 reporting success for credentials that were not stored.
 
-**Open points:** Loopback binding alone does not authenticate the caller (any
-local user or process can reach it), so whether a one-time bootstrap token is
-required is still open (see Open items). Whether the username and hash become a
-single versioned keyring record in Phase 2 is also open.
+**Security limitation:** The CLI-displayed token authorizes initial local
+browser setup. It does not authenticate a local user or process that can access
+the CLI output and loopback listener.
+
+**Open point:** Whether the username and hash become a single versioned keyring
+record in Phase 2 remains to be validated.
 
 Sequence diagrams (before and after initialization) and the remote-browser
 cases are in the
@@ -246,7 +265,8 @@ Phases
   `AUTH_SECRET_BACKEND=keyring`.
 * No plaintext-to-keyring migration exists. Plaintext values in `config.yml`
   are never read, copied, or scrubbed by keyring mode.
-* The stored hash format is `$pbkdf2$<iterations>$<hex salt>$<hex hash>`.
+* The stored hash format is
+  `$pbkdf2-sha256$<iterations>$<hex salt>$<hex hash>`.
 * Phase 1 first-run setup prompts the operator for a username and password on
   the command line on first startup (no auto-generation).
 * Phase 2 removes the command-line prompt. First-run setup is reachable
@@ -292,12 +312,6 @@ implementation:
   does not work for Console running as a service with no terminal. Define the
   behavior (for example fail with guidance) until Phase 2 provides the setup
   API.
-* **JWT signing key.** The Context lists it as a plaintext secret, but this ADR
-  stores only the username and password hash. State whether it is out of scope
-  or how it will be stored.
-* **Bootstrap proof for Phase 2 setup.** Loopback binding does not authenticate
-  the caller (any local user or process can reach it). Decide whether a
-  one-time bootstrap token is required.
 * **Single versioned keyring record.** Whether Phase 2 replaces the two
   entries with one record to avoid partial-write states.
 
@@ -331,6 +345,10 @@ implementation:
   default, keyring mode is isolated, and the legacy migration (Decision 5) was
   removed. Decision numbering is unchanged; the old "Legacy plaintext
   migration" decision is replaced by "Keyring mode is isolated".
+* 2026-11-13: Added a short-lived setup token printed to the CLI for first
+  browser-based setup, submitted together with the new credentials. Success
+  returns the user to sign-in, logged out; failure shows an error.
+  Loopback-only exposure remains required.
 
 ## Review feedback resolution
 
@@ -345,8 +363,9 @@ implementation:
    the 10/26 change that is also the default.
 4. **Drop `console -clean` (Ganesh 10/14 #4).** Adopted (Decision 6).
 5. **Headless vs. UI bootstrap detail (Sudhir 10/15 #1).** Adopted
-   (Decision 8). The single-versioned-record refinement and the bootstrap
-   proof remain open (see Open items).
+   (Decision 8). The single-versioned-record refinement remains open (see
+   Open items); browser setup submits the CLI-displayed token with the new
+   credentials as specified in Decision 8.
 6. **Default backend and keyring isolation (Ganesh 10/26).** Adopted
    (Decisions 4 and 5). Point 3, coordination of the default change with v2
    planning and the installer, is an Engineering Sync action.
