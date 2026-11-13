@@ -2,7 +2,7 @@
 
 Date: 2026-10-12
 
-Last revised: 2026-10-27 (see [Revision log](#revision-log))
+Last revised: 2026-11-13 (see [Revision log](#revision-log))
 
 Related issue: https://github.com/device-management-toolkit/console/issues/1067
 
@@ -104,7 +104,12 @@ Entry names, partial-state handling, and failure behavior are specified in the
 **Decision:** Passwords are hashed with PBKDF2-HMAC-SHA256 (600,000 iterations,
 16-byte salt, 32-byte hash) before storage in the keyring.
 The stored representation uses the `$pbkdf2-sha256$` prefix to identify the
-algorithm.
+algorithm, with the salt and hash encoded using standard padded Base64.
+Every new password hash, including initial setup, password changes, and setup
+after recovery, must use a freshly generated 16-byte salt from `crypto/rand`.
+Previously stored salts must never be reused for a new hash, even when the
+password is unchanged. If random generation fails, the operation fails without
+replacing existing credentials.
 
 **Rationale:** The Go standard library provides `crypto/pbkdf2` (Go 1.24 or
 later; confirm against `go.mod`) so no additional cryptographic dependency is
@@ -172,6 +177,15 @@ through first-run setup and should remove the old plaintext values from
 manually delete both keyring entries (`admin-username` and `admin-password-hash`)
 from the OS keyring using OS-native tools.
 
+For Phase 2 authenticated standalone password changes, Console must revoke
+server-side all previously issued JWTs authenticated with the old credentials,
+including the current session. After a successful change, those tokens must be
+rejected even if unexpired, and the operator must sign in with the new
+password. Console must not report success until the password update and
+revocation are effective. If either fails, report the failure and fail closed;
+do not silently leave old tokens usable with the changed password. JWT signing
+key storage and OAuth2/OIDC token lifecycle remain unchanged.
+
 **Rationale:** Avoids Console-managed recovery tooling (such as `console -clean`),
 which would add security responsibilities; it can be revisited if customers ask
 for it. Phase 2 UI provides authenticated password change for operators who
@@ -207,15 +221,21 @@ prompt on startup.
   directly (for example with `curl`). Only the Console backend process reaches
   the keyring; neither the UI nor the API client does.
 * **Temporary UI bootstrap token:** When no credentials are present, Console
-  prints a short-lived, single-use setup token to its CLI. The operator enters
-  the new username, password, password confirmation, and CLI token in the same
-  local setup form and submits them together over HTTPS. The backend validates
+  prints the complete local setup URI to its CLI, with a short-lived, single-use
+  token in the URL fragment, for example
+  `https://localhost:<port>/setup#token=<setup-token>`. When Console opens a
+  browser locally, it opens this same URI; otherwise the operator opens the
+  printed URI. The setup page reads the token into memory and immediately
+  removes the fragment using `history.replaceState`. The operator enters only
+  the new username, password, and password confirmation. The UI submits the
+  credentials and token together in the HTTPS request body. The backend validates
   the token and credentials before storing the username and password hash.
   There is no separate token-to-cookie step. On success, the token is
   invalidated, the UI shows confirmation, clears setup state, and returns to
   sign-in with the user logged out. On failure, the UI shows an error without
   reporting setup success. The token is not an authenticated user session and
-  is never written to application logs or included in URLs. Headless setup
+  is never written to application logs or included in URL query parameters.
+  Headless setup
   continues to use the loopback API directly.
 * **Credential handling in headless mode:** The password must not be passed on
   the `curl` command line, where it is visible in the process list and shell
@@ -250,7 +270,10 @@ reporting success for credentials that were not stored.
 
 **Security limitation:** The CLI-displayed token authorizes initial local
 browser setup. It does not authenticate a local user or process that can access
-the CLI output and loopback listener.
+the CLI output and loopback listener. The complete setup URI is a secret:
+terminal capture, browser launch arguments, browser history, or extensions may
+expose it. The fragment avoids sending the token in the initial HTTP request;
+it does not eliminate these local exposure risks.
 
 **Open point:** Whether the username and hash become a single versioned keyring
 record in Phase 2 remains to be validated.
@@ -266,7 +289,7 @@ Phases
 * No plaintext-to-keyring migration exists. Plaintext values in `config.yml`
   are never read, copied, or scrubbed by keyring mode.
 * The stored hash format is
-  `$pbkdf2-sha256$<iterations>$<hex salt>$<hex hash>`.
+  `$pbkdf2-sha256$<iterations>$<base64(salt)>$<base64(hash)>`.
 * Phase 1 first-run setup prompts the operator for a username and password on
   the command line on first startup (no auto-generation).
 * Phase 2 removes the command-line prompt. First-run setup is reachable
@@ -276,8 +299,6 @@ Phases
 * Local keyring entries are not shared across replicas.
 * The default backend change in v2 is a breaking change that needs advance
   notice and migration guidance.
-* Repeated failed logins are not throttled by Console until login rate limiting
-  ships in a separate PR.
 * In `config` mode (the v1.x default), credentials remain in plaintext.
 
 ## Alternatives considered
@@ -345,10 +366,17 @@ implementation:
   default, keyring mode is isolated, and the legacy migration (Decision 5) was
   removed. Decision numbering is unchanged; the old "Legacy plaintext
   migration" decision is replaced by "Keyring mode is isolated".
-* 2026-11-13: Added a short-lived setup token printed to the CLI for first
-  browser-based setup, submitted together with the new credentials. Success
+* 2026-11-13: Added a complete local setup URI printed to the CLI, carrying a
+  short-lived token in its fragment and used when opening the local browser.
+  The UI submits the token with the new credentials. Success
   returns the user to sign-in, logged out; failure shows an error.
   Loopback-only exposure remains required.
+* 2026-11-13: Adopted standard padded Base64 for the stored salt and hash
+  fields in response to Divneil's review feedback.
+* 2026-11-13: Required a fresh `crypto/rand` salt for every new password hash,
+  with no reuse and explicit failure on random-generation errors.
+* 2026-11-13: Required server-side revocation of existing standalone JWTs on
+  authenticated password changes.
 
 ## Review feedback resolution
 
@@ -364,8 +392,8 @@ implementation:
 4. **Drop `console -clean` (Ganesh 10/14 #4).** Adopted (Decision 6).
 5. **Headless vs. UI bootstrap detail (Sudhir 10/15 #1).** Adopted
    (Decision 8). The single-versioned-record refinement remains open (see
-   Open items); browser setup submits the CLI-displayed token with the new
-   credentials as specified in Decision 8.
+   Open items); browser setup reads the token from the CLI-displayed setup URI
+   and submits it with the new credentials as specified in Decision 8.
 6. **Default backend and keyring isolation (Ganesh 10/26).** Adopted
    (Decisions 4 and 5). Point 3, coordination of the default change with v2
    planning and the installer, is an Engineering Sync action.
@@ -420,18 +448,53 @@ Keep `AUTH_SECRET_BACKEND=config` as the default throughout v1.x, and change the
 
 Overarching comment: If Phase1 is temporary and code will be removed. Why do it? Phase2 should be revisited as mentioned below in **Loopback-only exposure** point.
 
+> **Response 11/13/2026 - partially addressed:** Decision 7 retains the temporary
+> CLI prompt so opt-in customers can initialize credentials before the UI is
+> available. The keyring and hashing backend are reused in Phase 2; only the
+> prompt is removed. Whether to skip the temporary prompt remains unresolved.
+
 1. Pls define "headless mode" or share the reference to the definition of the same.
-1. **Consequences**: mentions about rate limiting. Is it part of "Console" scope or deployment scope?
+
+> **Addressed 11/13/2026:** Decision 8 defines headless mode as Console running
+> without the UI. The operator calls the loopback setup API from the Console
+> host, supplying the request body from a file or standard input.
+
 1. **Loopback-only exposure**: Why is this interface exposed for configuration. My understanding is that the username configuration is:
    - at installation/configuration time before deployment
    - using cli
    - authenticated interface with older password
 
    The loopback interface introduces a race on multi-user system. The user who accesses the URL first becomes the admin
+
+> **Response 11/13/2026 - partially addressed:** Decision 8 now requires the
+> browser setup form to submit the new credentials together with a short-lived,
+> single-use token carried in the fragment of the complete setup URI printed
+> to the local CLI. Opening the setup page without a valid token cannot
+> complete this browser flow. Setup is serialized and the credential state is
+> rechecked under a cross-process lock. Success invalidates the token and returns
+> the user to sign-in, logged out; failure shows an error. The headless path
+> still needs an explicit authorization requirement before this concern can be
+> considered fully resolved.
+
 1. **JWTs Revocation**: In case of password change, the in-flight JWTs have to be revoked because they were issued in response to authentication using username/password
+
+> **Adopted 11/13/2026:** Decision 6 requires server-side revocation of all
+> previously issued standalone JWTs on a successful password change, including
+> the current session. Old tokens are rejected even if unexpired, and the
+> operator must sign in again.
+
 1. **PBKDF2 Salt**: Pls state the salt will be a new crypto random number on every password storage. It cannot be reused.
+
+> **Adopted 11/13/2026:** Every new password hash uses a fresh 16-byte salt
+> generated with `crypto/rand`, including when the same password is set again.
+> Salt generation failure aborts the operation without replacing credentials.
+
 1. `$pbkdf2$<iterations>$<hex salt>$<hex hash>` could be 
    - `$pbkdf2` -> `$pbkdf2-sha256` for now
    - `$<hex salt>$<hex hash>` -> `$<base64 salt>$<base 64 hash>`. base64 is generally accepted format
+
+> **Adopted 11/13/2026:** Decision 3 and the architecture specification use
+> `$pbkdf2-sha256$<iterations>$<base64(salt)>$<base64(hash)>`, with standard
+> padded Base64 for both fields.
 
 

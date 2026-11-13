@@ -30,7 +30,7 @@ and is not reused for administrator credentials.
 **Hash format**, implemented in `pkg/secrets/pbkdf2.go`:
 
 ```
-$pbkdf2-sha256$<iterations>$<hex(salt)>$<hex(hash)>
+$pbkdf2-sha256$<iterations>$<base64(salt)>$<base64(hash)>
 ```
 
 The literal `$pbkdf2-sha256$` prefix identifies the PBKDF2-HMAC-SHA256
@@ -40,8 +40,15 @@ variant; it is part of the stored format and must be validated during parsing.
 
 * **Algorithm:** PBKDF2-HMAC-SHA256.
 * **Iterations:** 600,000 (current OWASP minimum for PBKDF2-HMAC-SHA256).
-* **Salt:** 16 random bytes, unique per hash, hex-encoded.
-* **Hash:** 32 bytes (256 bits), hex-encoded.
+* **Salt:** 16 fresh bytes generated with `crypto/rand` for every new password
+  hash, Base64-encoded. This applies to initial setup, password changes, and
+  setup after recovery, even when the same password is set again. Previously
+  stored salts must never be reused for a new hash. Random-generation errors
+  abort the operation without replacing existing credentials.
+* **Hash:** 32 bytes (256 bits), Base64-encoded.
+* **Encoding:** Standard padded Base64 (`encoding/base64.StdEncoding`) for
+  both fields. Parsing rejects invalid Base64 and decoded values that do not
+  match the required salt and hash lengths.
 * **Comparison:** `crypto/subtle.ConstantTimeCompare` during verification to
   avoid leaking timing information about how much of the hash matched.
 
@@ -59,13 +66,15 @@ Parsing rejects any hash whose iteration count falls outside `[600,000, 10,000,0
 **Functions**, implemented in `pkg/secrets/pbkdf2.go`:
 
 * `GeneratePBKDF2Hash(password string) (string, error)` - generate a new hash
-  from a plaintext password.
+  from a plaintext password and a fresh `crypto/rand` salt; return an error
+  if salt generation fails.
 * `VerifyPBKDF2Hash(password, hash string) bool` - verify a submitted password
   against a stored hash.
 * `IsPBKDF2Hash(hash string) bool` - detect whether a value uses the
   `$pbkdf2-sha256$` format.
 * `parsePBKDF2Hash(hash string) (iterations, salt, hash []byte, error)` -
-  internal parser that validates the format prefix, fields, and iteration bounds.
+  internal parser that validates the format prefix, Base64 fields, decoded
+  lengths, and iteration bounds.
 
 ## Phase 1: Initial backend
 
@@ -210,7 +219,7 @@ flowchart TD
 ```
 
 **Implementation notes:**
-- The salt is embedded as a hex-encoded field in the single `admin-password-hash`
+- The salt is embedded as a Base64-encoded field in the single `admin-password-hash`
   value and is extracted by `parsePBKDF2Hash` during verification.
 - `handleBasicAuth` receives the plaintext submitted password, extracts the salt
   from the stored hash, recomputes the PBKDF2 hash with the same iterations and
@@ -233,15 +242,20 @@ Phase 2.
 
 **Architecture:**
 
-* **UI workflow:** When no credentials are present, Console prints a
-  short-lived, single-use setup token to its CLI. The operator enters the new
-  username, password, password confirmation, and CLI token in one local setup
-  form and submits them together over HTTPS. The backend validates the token
+* **UI workflow:** When no credentials are present, Console prints the complete
+  local setup URI to its CLI, for example
+  `https://localhost:<port>/setup#token=<setup-token>`, containing a short-lived,
+  single-use token. When opening a browser locally, Console opens this same URI;
+  otherwise the operator opens the printed URI. The setup page reads the token
+  into memory and immediately removes the fragment using `history.replaceState`.
+  The operator enters only the new username, password, and confirmation. The UI
+  submits these credentials and the token together in the HTTPS request body.
+  The backend validates the token
   and credentials before storing the username and password hash. There is no
   separate token-to-cookie step. On success, the UI shows confirmation, clears
   setup state, and returns to sign-in with the user logged out; no authenticated
   session is issued by setup. On failure, the UI shows an error. The token is
-  not written to application logs or included in URLs. The UI never talks to
+  not written to application logs or included in URL query parameters. The UI never talks to
   the credential provider directly.
 * **Headless mode workflow:** Console in headless mode has no UI, so the
   operator, on the Console host, calls the same loopback setup REST API
@@ -264,6 +278,12 @@ Phase 2.
   is invalidated on success or expiration. It is not an authenticated user
   session and does not replace loopback-only exposure. Headless setup continues
   to use the loopback API directly.
+* **Setup URI handling:** The token belongs in the URL fragment, not the query
+  string, so the initial HTTP request and access logs do not receive it. Keep
+  it only in page memory, not browser storage, and clear it after setup or page
+  exit. The complete URI is a secret; terminal capture, browser launch arguments,
+  history, and extensions remain possible local exposure paths even when the
+  fragment is removed promptly.
 
 **Security property: loopback-only during initialization:**
 
@@ -288,10 +308,11 @@ The system is waiting for credential provisioning.
 
 **Local browser (via loopback):**
 - Setup form is available to an operator connecting via `localhost` or `127.0.0.1`.
-- When credentials are absent, Console prints a short-lived, single-use setup
-  token to its CLI.
-- Operator enters the new username, password, password confirmation, and CLI
-  token in the same setup form.
+- When credentials are absent, Console prints the full setup URI with the token
+  in its fragment and uses that URI when opening the local browser.
+- The setup page reads the token into memory and removes the fragment from the
+  address bar. No separate token entry is required.
+- Operator enters the new username, password, and password confirmation.
 - The form submits the credentials and token together to the loopback setup API.
 - Success shows confirmation and returns to sign-in with the user logged out.
   Failure shows an error.
@@ -313,8 +334,9 @@ The system is waiting for credential provisioning.
 ```mermaid
 flowchart TD
     A[Credentials are not initialized] --> B{Setup source}
-    B -->|Local browser| C[Console prints one-time setup token to CLI]
-    C --> D[Enter new username, password, confirmation, and CLI token]
+    B -->|Local browser| C[Print full setup URI with token fragment to CLI]
+    C --> U[Open URI locally; UI reads token and removes fragment]
+    U --> D[Enter new username, password, and confirmation]
     D --> F[Submit credentials and token together]
     F --> G{Token and credentials valid}
     G -->|No| X[Reject setup request]
@@ -342,8 +364,10 @@ sequenceDiagram
     participant Service as Bootstrap service
     participant Store as Credential provider
     alt Local UI
-        Service-->>Operator: Print short-lived bootstrap token to CLI
-        Operator->>UI: Enter new credentials, confirmation, and CLI token
+        Service-->>Operator: Print full local setup URI with token fragment
+        Operator->>UI: Open printed URI or use Console-opened local browser
+        UI->>UI: Read token into memory; remove fragment
+        Operator->>UI: Enter new credentials and confirmation
         UI->>API: POST credentials and token together (loopback only)
     else Headless mode
         Operator->>Curl: Provide credentials (file or stdin)
@@ -439,7 +463,8 @@ and password through the UI (Phase 2).
 1. Operator enters username and password in the UI.
 2. Backend loads the username and PBKDF2 hash from the keyring.
 3. Backend verifies both: username match and PBKDF2 hash verification.
-4. On success: issue authenticated session.
+4. On success: issue an authenticated session, coordinated with password changes
+   so old credentials cannot produce a token that survives a change.
 5. On failure: reject with generic "Invalid credentials" error (no distinction
    between username and password mismatches).
 6. Plaintext password is never retrieved or displayed.
@@ -450,9 +475,23 @@ and password through the UI (Phase 2).
 flowchart LR
   A[Enter username and password in UI] --> B[Load username and PBKDF2 hash from keyring]
   B --> C{Username matches and password hash verifies}
-  C -->|Yes| D[Issue authenticated session]
+  C -->|Yes| D[Coordinate with password changes and issue authenticated session]
   C -->|No| E[Reject with generic authentication error]
 ```
+
+**Authenticated request flow:**
+
+```mermaid
+flowchart TD
+  A[Request with standalone JWT] --> B{JWT valid and not revoked}
+  B -->|Yes| C[Continue authorization]
+  B -->|No| D[Reject authentication]
+  B -->|Revocation status unavailable| E[Fail closed and report error]
+```
+
+The revocation check applies even to otherwise valid, unexpired tokens. A
+request already authorized and executing when revocation takes effect is not
+necessarily cancelled.
 
 ### Authenticated password change and revocation
 
@@ -463,13 +502,27 @@ The standalone UI provides a **Change password** link (Phase 2 feature).
 2. Form requires: old password, new password, new password confirmation.
 3. Backend verifies the old password against the stored PBKDF2 hash.
 4. If old password is invalid, reject and leave keyring unchanged.
-5. If old password is valid, generate a new PBKDF2 hash with a fresh random
-   salt.
+5. If old password is valid, generate a new PBKDF2 hash with a fresh 16-byte
+   salt from `crypto/rand`. If salt generation fails, report failure and leave
+   the stored credentials unchanged.
 6. Attempt to write the new hash to the keyring.
 7. If the write fails, rollback (restore old hash) and report failure.
-8. If the write succeeds:
-   - Operator must sign in again with the new password.
-   - UI confirms the change without displaying or returning secrets.
+8. Revoke server-side all standalone JWTs issued under the old credentials,
+   including the current session. Authentication must reject them even if they
+   are unexpired or presented from another client.
+9. Report success only when the password update and revocation are effective.
+   If either operation fails, report the failure and fail closed; do not
+   silently leave old tokens usable with the changed password. If the password
+   was already changed, report that state and provide recovery guidance.
+10. On success, clear the current session, confirm the change without
+    displaying or returning secrets, and require sign-in with the new password.
+
+Revocation must remain effective across restarts. Token issuance and password
+changes must be coordinated so a concurrent sign-in using the old password
+cannot produce a token that remains valid after the change. The implementation
+mechanism for revocation is to be selected during Phase 2; clearing a browser
+cookie alone is not sufficient. Requests already authorized and executing at
+the time of revocation cannot be assumed to have been cancelled.
 
 **Password change diagram:**
 
@@ -479,11 +532,17 @@ flowchart TD
   B --> C[Enter old password, new password, and confirmation]
   C --> D{Old password verifies and new values are valid}
   D -->|No| E[Reject and leave keyring unchanged]
-  D -->|Yes| F[Hash new password with fresh salt]
-  F --> G[Store new hash to keyring]
+  D -->|Yes| F[Hash new password with fresh crypto-random salt]
+  F --> S{Salt generation and hashing succeed}
+  S -->|No| E
+  S -->|Yes| T[Coordinate password change with token issuance]
+  T --> G[Store new hash to keyring]
   G --> H{Keyring write succeeds}
   H -->|No| I[Restore old hash and report failure]
-  H -->|Yes| J[Confirm change]
+  H -->|Yes| R[Revoke all old standalone JWTs server-side]
+  R --> V{Revocation effective}
+  V -->|No| W[Fail closed and report error with recovery guidance]
+  V -->|Yes| J[Confirm change and clear current session]
   J --> K[Sign in again with new password]
 ```
 
@@ -520,11 +579,6 @@ flowchart TD
 
 ## Deferred work
 
-* **Login rate limiting** (failed-attempt tracking, a janitor goroutine,
-  reverse-proxy-aware client IP configuration, an OpenAPI 429 response,
-  Postman collection updates) - PBKDF2's deliberate per-attempt CPU cost
-  motivates adding this, but it is an independent change and is deferred to
-  a separate PR.
 * **Dedicated managed secret-file provider** - a platform secret provider
   model for non-OAuth2 managed (Docker/Kubernetes) deployments, distinct
   from the local OS keystore described here. `AUTH_SECRET_BACKEND=config`
