@@ -154,9 +154,47 @@ and Discovered means "found on the network, not yet adopted". This raises two ca
 
 ### Feedback from Sudhir ( 03-Nov-2026)
 
-1. I agree that the open questions need to be clarified and resolved before finalizing the adoption flow.
-2. Today, RPC-GO 3.x with profile-based activation can add a device to Console using the command below. Console then holds the device credentials, so OOBM operations (inventory, KVM, SOL and others) work immediately. Because the user explicitly added the device through RPC-GO, it should go directly to the Managed tab and never appear in Discovered.
+1. Today, RPC-GO 3.x with profile-based activation can add a device to Console using the command below. Console then holds the device credentials, so OOBM operations (inventory, KVM, SOL and others) work immediately. Because the user explicitly added the device through RPC-GO, it should go directly to the Managed tab and never appear in Discovered.
 
 ```bash
 $RPC_BINARY activate --url "https://$CONSOLE_IP:8181/api/v1/admin/profiles/export/$PROFILE_NAME?domainName=$DOMAIN_NAME"  --auth-username $CONSOLE_USER  --auth-password $CONSOLE_PASS -n --skip-amt-cert-check
 ```
+
+Please see the table below for the expected behavior of rpc-go commands in relation to the Discovered and Managed tabs in Console.
+
+| # | rpc-go command | GUID in Console before | What rpc-go sends | Tab after |
+|---|---|---|---|---|
+| 1 | `amtinfo --sync --url .../api/v1/devices` | Not present | POST with `discovered=true`, no password | **Discovered**, whatever the activation state |
+| 2 | `amtinfo --sync` | Already Discovered | PATCH, no `discovered`, no password | Stays **Discovered**, info refreshed |
+| 3 | `amtinfo --sync` | Added by the user through a `curl` call to `POST /api/v1/devices` (username and password) **with the real GUID**, so already Managed | Same PATCH as case 2 | Stays **Managed**: the sync cannot move it back, because the PATCH does not send `discovered` and the flag is write-once |
+| 4 | `amtinfo --sync` | Added by the user from the UI **without a GUID** (IP, username and password only), so Console generated a random GUID | POST with the real AMT GUID, `discovered=true`, no password (the GUID does not match, so this is a new record) | The UI record stays **Managed**, and a second record for the same device appears in **Discovered** (duplicate) |
+| 5 | `activate --url .../profiles/export/...` with `--auth-username/--auth-password` (Console login) | Not present | POST with `discovered=false` and the AMT admin password from the profile | **Managed** |
+| 6 | Same `activate` command | Already Discovered (from case 1) | Same POST | **Managed**: the existing record is updated and the flag cleared, so there is no duplicate and no 409 |
+| 7 | Same `activate` command | Already present with the **same GUID**, Managed (for example added through a `curl` call that supplied the real GUID) | POST returns 409, then PATCH with the AMT password and no `discovered` | Stays **Managed**, credentials updated |
+| 8 | Same `activate` command | Added by the user from the UI **without a GUID** (Console generated a random GUID) | POST with the real AMT GUID, `discovered=false` and the AMT password (the GUID does not match, so no 409) | The UI record stays **Managed**, and rpc-go creates a second **Managed** record for the same device (duplicate) |
+| 9 | Same `activate` command, post-activation sync step | Any | PATCH for TLS settings and device info, no AMT password | **No change** |
+| 10 | `activate` without `--url` (local only) | Any | Nothing is sent to Console | **No change**, and no record is created |
+
+Notes:
+
+- Case 1 for a device that is not activated or not supported lands in Discovered with the Manage
+  action disabled (`notActivated` or `unsupported`). Running case 6 later moves it to Managed.
+- `activate --url` registers the device in Console **before** activating it. If activation then
+  fails, the device is already Managed with the profile's AMT password, which may not have been set
+  on the device. Open: should rpc-go or Console clean this up?
+- `--url` with missing or wrong Console credentials fails before anything is sent to Console.
+- The UI Add Device request provides neither a GUID nor a `deviceInfo` object. Console generates
+  the GUID, and `discovered` stays unset, so the device shows as Managed (the Managed filter is
+  `discovered IS NOT TRUE`). Only a `curl` (REST) call can supply the real GUID or `deviceInfo`:
+  - `curl` with the real GUID: the GUID matches a later rpc-go record (cases 3 and 7).
+  - `curl` with `deviceInfo` and a password, no `deviceInfo.discovered`: `Insert` sets
+    `discovered=false`, so Managed.
+  - `curl` with `deviceInfo` and no password: `discovered` is derived from
+    `deviceInfo.currentMode` ("Not Activated" gives Discovered, admin or client control mode gives
+    Managed), unless `deviceInfo.discovered` is set explicitly, which is honoured as given.
+- Duplicates (cases 4 and 8): Console generates a random GUID when the UI Add Device request has
+  none, while rpc-go always sends the real AMT GUID. The schema only enforces `UNIQUE (guid)`, so
+  nothing links the two records for the same IP or device, and the `adoptExisting` check in
+  `Insert` matches on GUID only. This also applies to Q-A, row 2 ("device added from the UI that
+  discovery later finds"): in practice the GUIDs differ, so GUID matching alone does not prevent
+  the duplicate.
