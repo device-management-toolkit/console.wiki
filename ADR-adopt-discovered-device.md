@@ -27,15 +27,16 @@ already has two console-only tabs, **Managed** and **Discovered**
   activation state**.
 - A device moves to **Managed** only when the user explicitly chooses to manage (adopt)
   it.
-- Only eligible devices (already activated, and supporting ISM or vPro) can be managed.
-  For the others, the Manage action is disabled and the UI explains why.
+- Only devices that support ISM or vPro can be managed. For the others, the Manage action
+  is disabled and the UI explains why. A device that merely looks not activated can still
+  be managed, with a hint that the credentials may be rejected.
 
 ### Fleet example (from the issue discussion)
 
 | Group | Count | State | Expected after discovery | Manage action |
 |---|---|---|---|---|
 | vPro, activated (ACM/CCM) | 2 | Activated, possibly via MEBx or another tool | **Discovered** | Enabled |
-| vPro, pre-provisioning | 3 | Not activated | Discovered | Disabled, with reason |
+| vPro, pre-provisioning | 3 | Not activated | Discovered | Enabled, with a soft hint |
 | non-vPro | 5 | No AMT/ISM/vPro support | Discovered | Disabled, with reason |
 
 ## 3. What "adopt" means (definition for this ADR)
@@ -51,6 +52,10 @@ already has two console-only tabs, **Managed** and **Discovered**
 
 This matches the existing enterprise "add device" path (`POST /api/v1/devices` with
 `username`/`password`, see `addDevice()` in the service).
+
+> **Naming:** this ADR says "adopt" for the concept. In the UI, the API and the code the
+> action is called **Manage** (`POST /api/v1/devices/{guid}/manage`, `ManageDeviceDialogComponent`).
+> The endpoint was renamed from `/adopt` during review.
 
 ## 4. Wireframes
 
@@ -80,32 +85,67 @@ This matches the existing enterprise "add device" path (`POST /api/v1/devices` w
 1. Add a **Manage** button to the read-only discovered device side pane (PR #3670) and to
    the Discovered tab row actions.
 2. Show Manage only in the console build, and only on devices in the Discovered state.
-3. **Eligibility** is evaluated client-side for display and re-validated by the backend
-   on submit:
-   - Eligible: `activated` **and** (`ISM` **or** `vPro`/Corporate SKU).
-   - Otherwise the button is **disabled, not hidden**, with a tooltip and an inline
-     reason (see the table below). Disabled plus an explanation was chosen over hiding so
-     users can tell why a device they can see is not actionable.
-4. Clicking Manage opens a dialog asking for the **AMT username and password**.
-   Whether to also expose TLS, self-signed and cert-hash options is open (Q5).
-5. On submit the UI calls the adopt endpoint. The backend validates the credentials by
-   connecting to the device.
+3. **Eligibility is computed by Console on read** and returned as `management`
+   (`{ eligible, reason }`) on every device. It is never stored, and the UI only displays
+   it. Discovery data can be stale, so only a device that definitely cannot be managed is
+   blocked:
+   - **Not eligible:** the firmware SKU has neither the ISM nor the vPro bit. The Manage
+     button is **disabled, not hidden**, with the reason shown below it, so users can tell
+     why a device they can see is not actionable.
+   - **Eligible with a hint:** the device looks not activated, or discovery reported no
+     capability. Manage stays **enabled** and a soft hint is shown. The credential check
+     on submit is the authoritative test.
+   - **Eligible:** everything else.
+   - The backend re-checks on submit and returns 409 if the device is already managed or
+     unsupported.
+4. Clicking Manage opens a dialog asking for the **AMT username and password**
+   (username defaults to `admin`). Whether to also expose TLS, self-signed and cert-hash
+   options is open (Q5).
+5. On submit the UI calls `POST /api/v1/devices/{guid}/manage`. The backend validates the
+   credentials by connecting to the device.
    - **Success:** snackbar, then navigate to `/devices?tab=managed`. The device appears
      in Managed and the counts update.
-   - **Failure:** the dialog stays open with an inline error and the user can retry.
-     Nothing moves tabs.
+   - **Failure:** the dialog stays open with a specific inline error (see the API
+     contract below) and the user can retry. Nothing moves tabs.
 6. The existing `?tab=managed|discovered` query param (already implemented) is reused to
    land the user on the correct tab.
 
-### Ineligibility reasons
+### Eligibility reasons and hints
 
-| Condition | Message (en) |
-|---|---|
-| Not activated (pre-provisioning) | "This device is not activated yet. Activate it first, then it can be managed." |
-| No AMT/ISM/vPro support | "This device does not support Intel vPro or Intel Standard Manageability, so it cannot be managed." |
-| Capability unknown or not reported | "Device capabilities could not be determined. Re-run discovery." |
+| `management.reason` | `eligible` | Manage button | Message (en) |
+|---|---|---|---|
+| `unsupported` (no ISM or vPro SKU bit) | `false` | Disabled | "This device cannot be managed because it does not support Intel vPro or Intel Standard Manageability." |
+| `notActivated` (pre-provisioning or no control mode) | `true` | Enabled, soft hint | "This device appears not to be activated, so the credentials may be rejected. Console verifies them when you submit." |
+| `unknown` (no SKU or mode reported) | `true` | Enabled, soft hint | "This device's capabilities were not reported. Console verifies the credentials when you submit." |
+| none | `true` | Enabled | none |
+
+An unsupported SKU wins over the control mode. Telling a device that can never be managed
+to "activate it first" would send the user down a dead end.
+
+The two hints replace the earlier hard blocks ("not activated yet" and "capability could
+not be determined"). Those blocked devices whose discovery data was merely stale, and
+Manage already verifies the credentials against the device.
 
 All strings go through ngx-translate in `en.json` plus the other 11 locale files.
+
+### API contract: `POST /api/v1/devices/{guid}/manage`
+
+Request body: `{ "username": "...", "password": "..." }`. Both are required, and an empty
+value returns 400. A successful call returns 200 with the managed device.
+
+| Condition | Status | UI message (en) |
+|---|---|---|
+| Credentials rejected by AMT | **403** | "The device rejected the username or password." |
+| Device unreachable (refused, timeout, no route) | 504 | "Console could not reach the device, or the connection timed out." |
+| TLS handshake failed (e.g. untrusted certificate) | 502 | "The secure (TLS) connection to the device failed, for example because its certificate is not trusted." |
+| Endpoint is not an Intel AMT service | 422 | "The device did not respond as an Intel AMT device." |
+| Already managed, or unsupported | 409 | generic error |
+| Anything else | 5xx | generic error |
+
+Rejected credentials return **403, not 401**, because the web UI treats any 401 as an
+expired session and logs the user out.
+
+Console classifies the connection error in `internal/usecase/devices/manage_errors.go`.
 
 ## 6. Behaviour flow
 
@@ -118,17 +158,17 @@ All devices -> DISCOVERED tab      (regardless of activation state; item 5)
      v
 Open details -> [Manage]
      |
-     +-- not eligible --> disabled button + reason
+     +-- unsupported ----> disabled button + reason
      |
-     +-- eligible -----> dialog: username / password
-                              |
-                              v
-                      POST adopt (backend connects to AMT with creds)
-                              |
-                +-------------+--------------+
-                | success                    | failure (401, unreachable, timeout)
-                v                            v
-        device -> MANAGED            inline error, dialog stays open
+     +-- eligible -------> dialog: username / password
+         (soft hint if          |
+          notActivated or       v
+          unknown)      POST /manage (backend connects to AMT with creds)
+                                |
+                +---------------+----------------+
+                | success                        | failure (403, 504, 502, 422, ...)
+                v                                v
+        device -> MANAGED                inline error, dialog stays open
         navigate ?tab=managed
 ```
 
@@ -136,18 +176,22 @@ Open details -> [Manage]
 
 ### Q-A. Where should a device added from the UI be listed?
 
+**Resolved (confirmed by Ganesh):** a device added from the UI is listed under **Managed**.
+This is also what the code does today. The rows below that are about duplicates and moves
+are still open.
+
 **Current flow:** a device added from the UI (Add Device wizard, `POST /api/v1/devices`
 with `username`/`password`, or activated through a profile) is stored as a regular device
 and therefore falls under **Managed**. It never appears in Discovered.
 
 **Proposed flow:** Managed now means "the user explicitly chose to manage this device",
-and Discovered means "found on the network, not yet adopted". This raises two cases:
+and Discovered means "found on the network, not yet adopted". This raises three cases:
 
-| Case | Question |
-|---|---|
-| Device added from the UI that was **never discovered** | Managed or Discovered? |
-| Device added from the UI that **discovery later finds** (same GUID) | Duplicate in Discovered? |
-| Device in **Discovered** that the user then adds through Add Device (same GUID) | Move or duplicate? |
+| Case | Question | Status |
+|---|---|---|
+| Device added from the UI that was **never discovered** | Managed or Discovered? | **Resolved: Managed** |
+| Device added from the UI that **discovery later finds** (same GUID) | Duplicate in Discovered? | Open |
+| Device in **Discovered** that the user then adds through Add Device (same GUID) | Move or duplicate? | Open |
 
 
 ## Review Feedback
@@ -177,8 +221,9 @@ Please see the table below for the expected behavior of rpc-go commands in relat
 
 Notes:
 
-- Case 1 for a device that is not activated or not supported lands in Discovered with the Manage
-  action disabled (`notActivated` or `unsupported`). Running case 6 later moves it to Managed.
+- Case 1 for a device that is not supported lands in Discovered with the Manage action disabled
+  (`unsupported`). A device that is not activated also lands in Discovered, but Manage stays
+  enabled with a soft hint (`notActivated`). Running case 6 later moves it to Managed.
 - `activate --url` registers the device in Console **before** activating it. If activation then
   fails, the device is already Managed with the profile's AMT password, which may not have been set
   on the device. Open: should rpc-go or Console clean this up?
