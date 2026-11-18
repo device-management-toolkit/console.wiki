@@ -18,6 +18,10 @@ ADRs
 | [[ADR-devices-export-api]] | Proposed |
 | [[Support Intel Trusted Endpoint Provisioning (TEP) in rpc‐go]] | Proposed |
 
+Feature Summaries
+---
+- [Issue#1382: Device Identity, Timestamps and Duplicate Records](https://github.com/device-management-toolkit/console/wiki/Issue%231382-Device-identity-timestamps-and-duplicate-records)
+
 Developer Guides
 ---
 - [[API Documentation to Console]]
