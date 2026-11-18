@@ -28,7 +28,7 @@ The five `console` PRs are stacked and merge in order. `console#1029` is the ear
 
 Console had no creation or update timestamps for a device, and did not record whether a device connects over CIRA or directly. MPS provides both.
 
-The UI Add Device dialog sends a hostname and AMT credentials but no GUID. Console generated a random GUID for that record. `rpc-go` always registers a device under its real AMT UUID, so the GUIDs never matched and the same machine ended up with two records (cases 4 and 8 in [[ADR-adopt-discovered-device]]).
+The UI Add Device dialog sends a hostname and AMT credentials but no GUID. Console generated a random GUID for that record. `rpc-go` always registers a device under its real AMT UUID, so the GUIDs never matched and the same machine ended up with two records.
 
 ---
 
