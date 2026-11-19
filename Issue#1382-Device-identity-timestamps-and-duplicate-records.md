@@ -127,3 +127,82 @@ flowchart TD
 | Reason code | A machine-readable cause on the 400, so the UI does not have to parse the message text. |
 | Resolve endpoint | Runs the lookup again and replaces the placeholder GUID with the AMT UUID. Needs a new repository method in both `sqldb` and `mongo`. |
 
+---
+
+## Review Feedback
+
+### Priority items
+
+1. **Reconsider the 400 status for lookup failures.**
+   - The request is well-formed in all four failure cases. The failure is on the device or network side.
+   - Do not use 401 for rejected credentials, because the UI may treat it as session expiry. Record that 401 was considered and rejected.
+   - Consider 422 for unusable input and 502/504 for unreachable or timed-out devices. If 400 stays, state that it is a deliberate choice.
+   - Recommended codes per failure cause:
+
+   | Failure Cause | Recommended Code | Why It Fits |
+   |---|---|---|
+   | Connection refused | 502 Bad Gateway | Console acted as a gateway and received a connection refusal from the upstream AMT device. |
+   | Credentials rejected | 422 Unprocessable Content | The client submitted syntactically valid JSON, but the semantic values (username/password) failed authentication against the target device. Avoid 401, as 401 implies the user is unauthenticated with Console, not with the downstream AMT device. |
+   | TLS handshake failed | 502 Bad Gateway or 422 | Use 422 if the user supplied invalid TLS flags in the request payload, or 502 if the upstream device's certificate is misconfigured. |
+   | Unreachable or timed out | 504 Gateway Timeout | Console acted as a gateway and timed out waiting for a response from the target AMT host. |
+
+2. **Add a machine-readable reason code now.** The follow-up lists it as new work, but without it the first release freezes a text-only contract.
+   - **What it is:** a short, stable string in the error body that names the failure cause, separate from the human-readable message. Clients branch on the code and show or log the message.
+   - **Why now:** today the only signal is the message text, so the UI would have to match on wording such as "Check the AMT username and password". Any rewording, or a translated message, silently breaks that logic. Once clients depend on text, changing it later is a breaking change.
+   - **Where it is needed:** the "add anyway" flow in the follow-up must tell a credentials failure (the user can fix it) from an unreachable device (the user may choose to add anyway). It also lets the UI highlight the right field, for example the password input.
+   - **Rules:**
+     - Codes are an enum, documented, and never reused or renamed.
+     - The message may change freely and is not part of the contract.
+     - The same field set is used for every error, so a validation 400 such as an invalid `connectionType` also carries a code.
+   - **Proposed codes:**
+
+     | Code | Failure cause | HTTP status |
+     |---|---|---|
+     | `AMT_CONNECTION_REFUSED` | Connection refused | 502 |
+     | `AMT_AUTH_FAILED` | Credentials rejected | 422 |
+     | `AMT_TLS_FAILED` | TLS handshake failed | 502 or 422 |
+     | `AMT_UNREACHABLE` | Unreachable or timed out | 504 |
+     | `INVALID_CONNECTION_TYPE` | `connectionType` is not `CIRA` or `Direct` | 400 |
+
+   - **Example body:**
+
+     ```json
+     {
+       "error": {
+         "code": "AMT_AUTH_FAILED",
+         "message": "Check the AMT username and password."
+       }
+     }
+     ```
+
+   - The raw error stays in the server log, not in the body.
+3. **Fix the backward-compatibility claim.** "Existing status codes are unchanged" is not accurate. A POST without a GUID used to succeed for an offline device and now fails. Reword the claim, or make the lookup opt-in until "add anyway" ships.
+
+### Functional gaps
+
+- **GUID canonicalization:** case and SMBIOS vs AMT byte order can still produce duplicates. Define the canonical form used by the lookup and by `rpc-go`.
+- **Insert race:** a UI add and an `rpc-go` registration can both pass the existence check. Specify a unique constraint and map a violation to 409.
+- **Restore on POST:**
+  - What status code does it return, 201 or 200?
+  - Does the caller know a restore happened?
+  - Are old tags, credentials and links replaced or merged?
+  - Who may resurrect a record deleted by someone else?
+- **Client-supplied GUID** is never verified against the device. If that is accepted, say so.
+- **Existing rows:** fields that appear only after the first edit are awkward for clients. Prefer a backfill.
+
+### Timestamps: `createdDate` and `lastUpdated`
+
+The doc says how they are set but not how they are used.
+
+- No consumer is named. `sample-web-ui` will "show the new fields", but where and in what format is not stated.
+- No statement on sort or filter support, or on indexing.
+- Parity with MPS is implied but not specified.
+- State whether `lastUpdated` changes on:
+  - restore
+  - soft delete
+  - resolve
+  - an `rpc-go` PATCH that changes nothing
+- Say that `lastUpdated` means "last configuration change", not "last activity".
+- Define the value on migrated rows and note that it should not be read as the real creation time.
+- Explain how the timestamps relate to duplicate handling, if there any related ?
+
