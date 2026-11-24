@@ -21,8 +21,7 @@ Status: **Draft** — needs decisions on the [open questions](#open-questions)
 
 ## Problem
 
-The new filter fields are not columns on `devices`; they are nested inside
-`deviceInfo`. We support three databases (Postgres, SQLite, MongoDB) behind
+currentMode already has a queryable currentmode column. fwSku, lmsInstalled, and osName remain inside the deviceInfo JSON string; skuType must be derived from fwSku. We support three databases (Postgres, SQLite, MongoDB) behind
 one `Repository` interface, and `deviceinfo` is stored as a plain string on
 all three (not a native document even on Mongo). There is no single portable
 way to filter or sort on values inside it.
@@ -39,8 +38,8 @@ Source: `internal/controller/httpapi/v1/devices.go` (`get`), `odata.go`,
 | `hostname` | string | Exact match on the `hostname` column (`GetByColumn`). |
 | `friendlyName` | string | Exact match on the `friendlyname` column (`GetByColumn`). |
 | `tags` | comma-separated list, e.g. `tags=lab,floor2` | Matches devices whose `tags` contain the given tags (`GetByTags`). |
-| `activated` | `true` | Managed devices: `discovered` is not true, **or** `currentmode` has a value other than `"not activated"` (`GetActivated`). Includes legacy devices with no recorded mode. |
-| `discovered` | `true` | Discovered-but-not-activated devices: `discovered = true` **and** `currentmode` is empty/NULL/`not activated` (`GetDiscovered`). |
+| `activated` | `true` | Managed devices: discovered is not true, including legacy records. Independent of AMT control mode. |
+| `discovered` | `true` | Discovered devices not yet moved to Managed: discovered = true, regardless of AMT control mode. |
 
 Notes / current limitations:
 
@@ -50,7 +49,7 @@ Notes / current limitations:
   ignored.
 - `activated` / `discovered` only react to the literal value `true`; any
   other value (including `false`) falls through to the unfiltered list.
-- There is no `sort` / `order` support yet. Results are ordered by `guid`.
+- There is no sort / order support yet. Paginated list paths order by guid; hostname/friendly-name lookups do not explicitly specify ordering. With $count=true, totalCount currently reports all devices for the tenant, not the filtered count. Hostname and friendly-name lookups currently bypass $top/$skip pagination.
 
 ### `GET /api/v1/devices/export`
 
@@ -71,10 +70,10 @@ No filter params. Returns the distinct tags used by the tenant's devices.
 | Query param | Backed by | Type |
 |---|---|---|
 | `filter[skuType]` | new `skutype` column, derived from the `fwSku` bitmask | string (`vPro` / `ISM` / …) |
-| `filter[currentMode]` | `currentmode` column (from #1210) | string (`ACM` / `CCM` / …) |
+| `filter[currentMode]` | existing `currentmode` column (from #1210) | string; stored descriptive values or `ACM`/`CCM` aliases, pending decision |
 | `filter[lmsInstalled]` | new `lmsinstalled` column | bool |
 | `filter[osName]` | new `osname` column | string |
-| `sort` + `order` | any of the above, plus existing top-level columns (`hostname`, `friendlyName`, …) | — |
+| `sort` + `order` | Explicit allowlist of supported public fields: the above fields plus hostname, friendlyName, etc. | — |
 
 Provisioned State (from [#1093](https://github.com/device-management-toolkit/console/issues/1093)) is covered by `currentMode`.
 
@@ -87,21 +86,20 @@ They apply equally here.
 | Option | Pros | Cons | Verdict |
 |---|---|---|---|
 | **Denormalize** — copy each field from `deviceInfo` into its own column on write | Plain queries, same behaviour on all 3 DBs, indexable, DB-side paging | One migration + write-path code to keep columns in sync | **Recommended** (used by #1210) |
-| **Query the JSON blob directly** | No new columns | Postgres (`::jsonb ->>`) and SQLite (`json_extract`) need different SQL; not possible on Mongo (blob is a string) | Rejected |
+| **Query the JSON blob directly** | No new columns | Postgres (`::jsonb ->>`) and SQLite (`json_extract`) need different SQL; MongoDB cannot directly query nested fields in the current string representation | Rejected |
 | **Filter in Go** — load rows, parse `deviceInfo`, filter in memory | No schema change | Loads every device into memory; paging can't be pushed to the DB; doesn't scale | Rejected |
 
 ## Proposed approach
+
+Extend the existing `GET /api/v1/devices` endpoint with filter and sort query parameters. No new API endpoint is required. rpc-go already supplies `fwSku`, `currentMode`, `lmsInstalled`, and `osName` through the existing device sync flow.
 
 Follow the #1210 pattern:
 
 1. Add nullable columns to `devices`: `skutype`, `lmsinstalled`, `osname`
    (`currentmode` and `discovered` already exist).
-2. Fill them from `deviceInfo` on every insert/update. `deviceInfo` stays the
-   source of truth; the columns are a queryable copy.
+2. Populate the mirror fields from the final merged deviceInfo on insert/update. Preserve omitted PATCH fields and distinguish lmsInstalled=false from missing/unknown. Backfill existing SQL rows and MongoDB documents.
 3. Derive `skutype` from the `fwSku` bitmask (below).
-4. Implement filter/sort twice behind the same `Repository` method: SQL
-   `WHERE`/`ORDER BY` in `internal/usecase/sqldb/device.go`, `bson.M` filter
-   in `internal/usecase/nosqldb/mongo/device.go`.
+4. Implement equivalent filtering, sorting, and pagination behind the same Repository method: SQL WHERE/ORDER BY and MongoDB filters with ordered bson.D sort specifications. Apply filtering and sorting before pagination.
 
 ### `skuType` derivation
 
@@ -134,11 +132,16 @@ This runs once when `deviceInfo` is written and the result is stored in the
 - [ ] Is the #1077 list (`skuType`, `currentMode`, `lmsInstalled`, `osName`, `sort`, `order`) the full set, or do we need any more filter/sort params (e.g. Provisioned State, AMT enabled status from #1093) in this same pass?
 - [ ] `sort=currentMode` — alphabetical, or lifecycle order (`Pre-Prov` → `CCM` → `ACM`)? Lifecycle order needs an explicit rank mapping; plain alphabetical can also differ between databases.
 - [ ] Do multiple `filter[...]` params combine with AND? Should they also combine with the existing `tags`/`hostname`/`friendlyName` params (today only one filter is applied)?
+- [ ] Should `filter[currentMode]` accept stored strings such as “Admin Control Mode”, aliases such as `ACM`/`CCM`, or both?
+- [ ] How should missing/invalid `fwSku`, valid Non-vPro values, and both SKU bits set be classified?
 
 ### Technical
 
 - [ ] Denormalize every filter/sort field, or only the ones inside `deviceInfo`?
 - [ ] Invalid `sort` column or `order` value — return 400, or fall back to the default sort?
+- [ ] Should `$count=true` return the filtered count? How do we preserve compatibility with existing clients?
+- [ ] What are the case-sensitivity and NULL ordering rules across databases?
+- [ ] Should sorting use `guid` as a deterministic tie-breaker?
 
 ## Current UI behavior
 
