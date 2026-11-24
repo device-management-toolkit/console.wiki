@@ -21,10 +21,7 @@ Status: **Draft** — needs decisions on the [open questions](#open-questions)
 
 ## Problem
 
-currentMode already has a queryable currentmode column. fwSku, lmsInstalled, and osName remain inside the deviceInfo JSON string; skuType must be derived from fwSku. We support three databases (Postgres, SQLite, MongoDB) behind
-one `Repository` interface, and `deviceinfo` is stored as a plain string on
-all three (not a native document even on Mongo). There is no single portable
-way to filter or sort on values inside it.
+Filtering and sorting are exposed through GET /api/v1/devices. Existing filters use top-level device fields. The proposed inventory filters depend on values inside deviceInfo: currentMode already has a queryable currentmode column, while fwSku, lmsInstalled, and osName remain in the JSON string; skuType must be derived from fwSku. Because PostgreSQL, SQLite, and MongoDB store deviceinfo as a string, these nested values cannot be queried uniformly through the shared Repository interface without additional handling.
 
 ## Current state: filters on `/devices` today
 
