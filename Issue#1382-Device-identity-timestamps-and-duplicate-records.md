@@ -1,6 +1,6 @@
 # Device Identity, Timestamps and Duplicate Records
 
-> **Status:** Draft. The PRs below are open and not merged. The section [Proposed follow-up](#proposed-follow-up-add-an-unreachable-device) is a proposal and is not implemented.
+> **Status:** Draft. The PRs below are open and not merged. The section [Adding an Unreachable Device](#adding-an-unreachable-device) is built and under review; it has no PR yet. Last updated 2026-12-01.
 
 ## Summary
 
@@ -14,10 +14,10 @@ Each device record in Console gets a server-managed `id`, a `createdDate`, a `la
 |---|---|---|
 | `console` | #1383 | Database columns for `id`, `createddate`, `lastupdated`, `producttype`, `connectiontype` (SQLite, Postgres, MongoDB) |
 | `console` | #1384 | `id`, `createdDate` and `lastUpdated` on the `/api/v1` device shape, set by the server |
-| `console` | #1385 | `connectionType` derived or validated; `productType` accepted |
+| `console` | #1385 | `connectionType` rules; `productType` accepted |
 | `console` | #1386 | Soft delete, and restore when the same GUID is added again |
 | `console` | #1387 | Read the AMT UUID when a device is added without a GUID |
-| `rpc-go` | #1401 | Sends `connectionType` when it registers a device |
+| `rpc-go` | #1401 | Sends `connectionType` from `activate` and from `amtinfo --sync` |
 | `sample-web-ui` | #3689 | Add direct devices, tag-only edits for CIRA devices, show the new fields |
 
 The five `console` PRs are stacked and merge in order. `console#1029` is the earlier single PR and is superseded by the stack.
@@ -42,16 +42,18 @@ flowchart TD
     C --> D{Did the lookup work?}
     D -- yes: use the AMT UUID as the guid --> E{Is there already a record with this guid?}
     D -- no --> F[400 with the likely cause.<br/>Nothing is saved]
-    E -- no --> G[Insert: generate id,<br/>set createdDate and lastUpdated,<br/>derive connectionType]
+    E -- no --> G[Insert: generate id,<br/>set createdDate and lastUpdated,<br/>set connectionType]
     E -- yes, soft-deleted --> H[Restore the record with the new details.<br/>Keep the original id and createdDate]
     E -- yes, live --> I[409 conflict.<br/>rpc-go then sends a PATCH for the same record]
 ```
+
+The lookup is one WSMAN call to the device, `AMT_SetupAndConfigurationService.GetUuid`. It happens only inside `POST /api/v1/devices`.
 
 ---
 
 ## What the API Returns
 
-All new fields are optional. Existing fields and status codes are unchanged, and clients that never send the new fields keep working.
+All new fields are optional and additive. Clients that never send them keep working.
 
 ```json
 {
@@ -70,13 +72,24 @@ All new fields are optional. Existing fields and status codes are unchanged, and
 |---|---|---|
 | `id` | Server | Generated on insert. Separate from the hardware UUID in `guid`. Never changes; a value sent by a client is ignored. |
 | `createdDate` | Server | Set on insert. Never changes. |
-| `lastUpdated` | Server | Set on insert and on every edit of device details, including a tags-only edit. Connection status and last-seen updates do not change it. |
-| `connectionType` | Server or client | `CIRA` or `Direct`. When omitted, `CIRA` if the record has an MPS username, otherwise `Direct`. Any other value returns 400. |
+| `lastUpdated` | Server | Set on insert and on every edit of the record. See [Timestamps](#timestamps). |
+| `connectionType` | Server or client | `CIRA` or `Direct`. See the rules below. Any other value returns 400. |
 | `productType` | Client | Optional. Stored as sent. Console does not detect it. |
+
+### `connectionType` rules
+
+1. A request that sends `CIRA` or `Direct` (any letter case) sets the value.
+2. On create, when the request does not send it:
+   - the record has an MPS username: `CIRA`;
+   - the record is a discovered device with no MPS username: left empty, because Console does not know yet;
+   - otherwise: `Direct`.
+3. A PATCH that does not send it, or sends it empty, keeps the stored value. A value is derived (rule 2) only when the record has none.
+4. `rpc-go` sends it from `activate` (`CIRA` when the profile has CIRA, otherwise `Direct`) and from `amtinfo --sync` (`CIRA` when AMT has an MPS configured, `Direct` when AMT confirms it has none, nothing when it could not read that).
+5. The UI shows the stored value. For a discovered device with no value and no MPS username, the Connection column is blank.
 
 ### Why the AMT UUID lookup can fail
 
-When the lookup fails, the 400 message names the likely cause and keeps the raw error for support.
+When the lookup fails, the response is 400 and the message names the likely cause.
 
 | Cause | What the message says |
 |---|---|
@@ -87,36 +100,122 @@ When the lookup fails, the 400 message names the likely cause and keeps the raw 
 
 ---
 
+## Timestamps
+
+- **Meaning:** `lastUpdated` is the last edit of the device record. It is not the last activity of the device; connection status and last-seen updates do not change it.
+- **Where they are shown:** the device General tab in the UI, as "Added" and "Last Updated", in the browser's local date and time format. The API returns RFC 3339 UTC.
+- **Sorting and filtering:** not supported on these fields. They are not indexed.
+- **Relation to duplicates:** none. Duplicate handling uses `guid` only.
+
+| Event | `createdDate` | `lastUpdated` |
+|---|---|---|
+| Add | set | set to the same value |
+| Edit, including tags only | unchanged | updated |
+| `rpc-go` sync (PATCH), even when nothing changed | unchanged | updated |
+| Soft delete | unchanged | unchanged |
+| Restore by adding the same GUID again | unchanged | updated |
+| GUID confirmed for a device added while unreachable | unchanged | updated |
+| Connection status or last-seen change | unchanged | unchanged |
+
+Rows that existed before this change have empty `createdDate` and `lastUpdated`. An empty value means "not recorded"; it is not a creation time. `lastUpdated` is filled in on the row's next edit.
+
+---
+
 ## One-liners
 
 - **Two identifiers:** `guid` is the AMT hardware UUID and is what `rpc-go` and CIRA present. `id` is Console's own key for the record.
-- **Existing rows:** the migration gives old rows default values. The new fields are omitted from the response for such a row until its first edit, and `connectionType` is filled in on that edit.
+- **GUID form:** Console stores and compares `guid` in lowercase. The same GUID in upper case is treated as the same device (409 on a second add).
+- **Client-supplied GUID:** when a request includes a `guid`, Console uses it as sent and does not check it against the device.
+- **Uniqueness:** `guid` is unique in the database on all three backends. If a UI add and an `rpc-go` registration arrive at the same time, the second insert fails on that constraint and returns 409.
 - **Soft delete:** `DELETE /api/v1/devices/:guid` flags the record. Lists, counts and lookups hide it, and CIRA authentication rejects it. The response shape is unchanged.
-- **Restore:** adding a device whose GUID belongs to a soft-deleted record restores that record with the new details.
+- **Restore:** adding a device whose GUID belongs to a soft-deleted record restores that record. The response is 201, the same as a new add, and does not say that a restore happened. The new request's details replace the old ones (tags and credentials are not merged); `id` and `createdDate` are kept. Any caller who can add devices can restore one.
 - **CIRA devices:** they are added by the registration flow, not through the UI. In the UI only their tags can be edited.
 - **Direct devices:** they are added through the UI Add Device dialog, which sends no GUID, so the AMT UUID lookup runs.
-- **rpc-go:** sends `connectionType` from its existing CIRA flag. It does not send the server-managed fields.
 - **All three databases:** SQLite, Postgres and MongoDB behave the same.
 
 ---
 
-## Proposed Follow-up: Add an Unreachable Device
+## Adding an Unreachable Device
 
-Today a failed AMT UUID lookup blocks the add. The proposal lets the user add the device anyway and fixes the GUID later.
+A failed AMT UUID lookup blocks the add. Devices are sometimes unreachable for network reasons, so the user can choose to add the device anyway and Console confirms the GUID later.
 
 ```mermaid
 flowchart TD
     A[User adds a device in the UI] --> B[Console tries to read the AMT UUID]
     B -- works --> C[Record saved under the AMT UUID]
-    B -- fails --> D[UI shows the cause and a warning:<br/>adding now may create a duplicate record]
+    B -- fails --> D[Dialog shows the cause and a warning:<br/>the device may appear twice]
     D -- user cancels --> E[Nothing is saved]
-    D -- user chooses Add anyway --> F[Record saved under a placeholder guid,<br/>marked as not resolved]
-    F --> G[User opens the device]
+    D -- user chooses Add anyway --> F[Record saved under a placeholder guid,<br/>marked guidUnresolved]
+    F --> G[User opens the device from the list]
     G --> H[Console tries the AMT UUID lookup again]
     H -- fails --> I[Device stays on the placeholder guid]
-    H -- works, UUID is new --> J[guid replaced with the AMT UUID,<br/>record marked as resolved, id unchanged]
-    H -- works, UUID already has a record --> K[409: the device is already registered.<br/>UI offers to delete the placeholder]
+    H -- works, UUID is new --> J[guid replaced with the AMT UUID,<br/>marker cleared, id and createdDate unchanged]
+    H -- works, UUID has a soft-deleted record --> K[That record is restored with these details.<br/>The placeholder is removed]
+    H -- works, UUID has a live record --> L[409: the device is already registered.<br/>UI offers to delete this entry]
 ```
+
+---
+
+## Backward Compatibility
+
+| Area | Compatible | Notes |
+|---|---|---|
+| New fields | Yes | Optional and additive. |
+| Soft delete | Yes | Same status codes. Adding a deleted GUID again still returns 201. |
+| Older `rpc-go` | Yes | A build that does not send `connectionType` still registers and syncs. |
+| Error format | Yes | Errors keep the existing `{"error": "...", "message": "..."}` shape. |
+| `POST /api/v1/devices` without a `guid` | **Changed** | It used to save the device under a random GUID even when the device was offline. It now needs a reachable device and AMT credentials, or returns 400. `allowUnresolved=true` saves the device anyway. |
+
+---
+
+## Known Gaps
+
+| Gap | Detail |
+|---|---|
+| Migration order | The two new migrations are numbered lower than one already on `main`, so a database that has run current `main` would skip them. They will be renumbered before merge. |
+| Rows from before this change | `id` and `createdDate` are never filled in for an existing row; `lastUpdated` and `connectionType` are filled in on its next edit. A backfill is not part of these PRs. |
+| GUID byte order | Not yet verified on a device that the AMT UUID Console reads and the UUID `rpc-go` reports are always in the same byte order. |
+| Raw device reply in the error | The "credentials rejected" message is followed by AMT's HTML reply. |
+| Timeout message on Windows | A filtered port or unreachable host returns the generic lookup message after about 21 seconds, not the unreachable message. |
+| AMT calls on a deleted device | `/api/v1/amt/*` on a soft-deleted device still contacts the device and returns 500, not 404. |
+| Sync after delete | The next `rpc-go` sync restores a soft-deleted device, as a discovered device. |
+| `lastUpdated` on sync | Every `rpc-go` sync updates `lastUpdated`, even when nothing changed. |
+
+---
+
+## Response to Review Feedback
+
+Responses to the feedback below, from Sudhir Pola (2026-11-19).
+
+### Priority items
+
+| # | Feedback | Response |
+|---|---|---|
+| 1 | Reconsider the 400 status for lookup failures; consider 422, 502, 504. | 400 is kept and is deliberate. Console already reports this kind of use-case error as 400 across `/api/v1`. A 5xx on an add request would look like a Console fault to monitoring and to scripts that retry on 5xx. 401 was considered and rejected for the reason given in the feedback. Telling the causes apart is handled by item 2. |
+| 2 | Add a machine-readable reason code now. | Agreed on the need. It is outside the scope of #1382 and will be a separate issue and PR. The existing error format stays: `error` and `message` remain strings, and one optional string field `code` is added beside them, so existing clients are not affected. The proposed nested shape `{"error": {"code", "message"}}` would break `/api/v1` clients that read `error` as a string. The same PR will remove the raw device reply from the message and classify failures by error type instead of by text. |
+| 3 | Fix the backward-compatibility claim. | Accepted. The claim is replaced by the [Backward Compatibility](#backward-compatibility) table, which states the change to `POST` without a `guid`. "Add anyway" is being built now and ships with this work. |
+
+### Functional gaps
+
+| Feedback | Response |
+|---|---|
+| GUID canonicalization: case and byte order. | Case is handled: `guid` is stored and compared in lowercase. Byte order is not yet verified on a device and is listed under Known Gaps. |
+| Insert race between a UI add and an `rpc-go` registration. | Covered by the existing unique constraint on `guid` (SQL primary key and unique constraint; MongoDB unique index). The second insert returns 409, and `rpc-go` then sends a PATCH. |
+| Restore on POST: status, visibility, replace or merge, who may restore. | Documented under One-liners: 201; the response does not say a restore happened; details are replaced, `id` and `createdDate` kept; any caller who can add devices can restore. |
+| Client-supplied GUID is never verified. | Accepted as is and now stated under One-liners. |
+| Existing rows: prefer a backfill. | Not done in these PRs. The current behaviour and its limit (`id` and `createdDate` stay empty on old rows) are listed under Known Gaps. A backfill migration can be a follow-up. |
+
+### Timestamps
+
+| Feedback | Response |
+|---|---|
+| Name a consumer and the format. | The UI General tab, as "Added" and "Last Updated", in local date and time. |
+| Sort, filter, index. | Not supported; not indexed. |
+| Parity with MPS. | Field names follow the issue. A field-by-field comparison with MPS has not been done. |
+| Does `lastUpdated` change on restore, soft delete, resolve, and a no-change `rpc-go` PATCH? | Yes, no, yes, yes. See the table under [Timestamps](#timestamps). |
+| "Last configuration change", not "last activity". | Stated under Timestamps. |
+| Value on migrated rows. | Empty, meaning not recorded. Stated under Timestamps. |
+| Relation to duplicate handling. | None. |
 
 ---
 
@@ -196,4 +295,3 @@ The doc says how they are set but not how they are used.
 - Say that `lastUpdated` means "last configuration change", not "last activity".
 - Define the value on migrated rows and note that it should not be read as the real creation time.
 - Explain how the timestamps relate to duplicate handling, if there any related ?
-
