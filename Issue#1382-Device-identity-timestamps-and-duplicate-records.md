@@ -118,15 +118,6 @@ flowchart TD
     H -- works, UUID already has a record --> K[409: the device is already registered.<br/>UI offers to delete the placeholder]
 ```
 
-**What Console needs** (one more PR on top of #1387):
-
-| Change | Detail |
-|---|---|
-| Opt-in on add | An optional flag on `POST /api/v1/devices` that saves the device under a placeholder GUID when the lookup fails. Without the flag, the 400 stays as it is today. |
-| Marker on the record | An optional field that says the GUID is a placeholder, so the UI knows which devices to retry. |
-| Reason code | A machine-readable cause on the 400, so the UI does not have to parse the message text. |
-| Resolve endpoint | Runs the lookup again and replaces the placeholder GUID with the AMT UUID. Needs a new repository method in both `sqldb` and `mongo`. |
-
 ---
 
 ## Review Feedback
