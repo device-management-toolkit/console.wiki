@@ -197,7 +197,6 @@ Checked on 2026-12-03 against Console built from these PRs.
 | Gap | Detail |
 |---|---|
 | Devices from before this change | After the upgrade, existing devices have no `id` and no `createdDate`, and these are never filled in. `lastUpdated` and `connectionType` are filled in on the device's next edit. A backfill is not part of these PRs. |
-| `lastUpdated` on sync | Every `rpc-go` sync updates `lastUpdated`, even when nothing changed. |
 | Use TLS does not match the device | When Use TLS is on but AMT has TLS off (or the other way round), Console reports "refused the connection. AMT may not be activated, or the device uses CIRA." The message does not mention the Use TLS setting. |
 | A failed check on open is silent | When the check of an Unverified device fails, the request still returns 200 and the device stays Unverified. Neither the API nor the UI says why it failed; the reason is only in the Console log. |
 
