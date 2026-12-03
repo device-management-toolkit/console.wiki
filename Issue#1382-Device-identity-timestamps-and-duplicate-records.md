@@ -230,37 +230,14 @@ Record end-to-end results for SQLite, PostgreSQL, and MongoDB as they become ava
 
 ## Response to Review Feedback
 
-Responses to the feedback below, from Sudhir Pola (2026-11-19).
+Thanks to Sudhir Pola for the November 19 review. Here’s what changed and what’s still open.
 
-### Priority items
-
-| # | Feedback | Response |
-|---|---|---|
-| 1 | Reconsider the 400 status for lookup failures; consider 422, 502, 504. | 400 is kept on purpose. Console already reports this kind of error as 400 across `/api/v1`. A 5xx on an add request would look like a Console fault to monitoring and to scripts that retry on 5xx. 401 was considered and rejected for the reason given in the feedback. Telling the causes apart is covered by item 2. |
-| 2 | Add a machine-readable reason code now. | Agreed on the need. It is outside the scope of #1382 and will be a separate issue and PR. The existing error format stays: `error` and `message` remain strings, and one optional string field `code` is added beside them, so existing clients are not affected. The proposed nested shape `{"error": {"code", "message"}}` would break `/api/v1` clients that read `error` as a string. The raw device reply is already removed from the message in #1387. |
-| 3 | Fix the backward-compatibility claim. | Accepted. The claim is replaced by the [Backward Compatibility](#backward-compatibility) table, which states the change to `POST` without a `guid`. "Add anyway" is built (#1445, #1446, `sample-web-ui#3737`). |
-
-### Functional gaps
-
-| Feedback | Response |
-|---|---|
-| GUID canonicalization: case and byte order. | Case is handled: `guid` is stored and compared in lowercase. Byte order matched on the AMT 15 test device. |
-| Insert race between a UI add and an `rpc-go` registration. | Covered by the unique constraint on `guid` in all three databases. The second insert returns 409, and `rpc-go` then updates the record. |
-| Restore on POST: status, visibility, replace or merge, who may restore. | See [Soft Delete](#soft-delete): 201; the response does not say a restore happened; details are replaced, `id` and `createdDate` kept; anyone who can add devices can restore. Soft delete is now off by default. |
-| Client-supplied GUID is never verified. | Accepted as is. Console uses a `guid` sent by the client as sent and does not check it against the device. |
-| Existing rows: prefer a backfill. | Not done in these PRs. Listed under Known Gaps. A backfill migration can be a follow-up. |
-
-### Timestamps
-
-| Feedback | Response |
-|---|---|
-| Name a consumer and the format. | The UI General tab, as "Added" and "Last Updated", in local date and time. |
-| Sort, filter, index. | Not supported; not indexed. |
-| Parity with MPS. | Field names follow the issue. A field-by-field comparison with MPS has not been done. |
-| Does `lastUpdated` change on restore, soft delete, resolve, and a no-change `rpc-go` PATCH? | Yes, no, yes, yes. See the table under [Timestamps](#timestamps). |
-| "Last configuration change", not "last activity". | Stated under Timestamps. |
-| Value on migrated rows. | Empty, meaning not recorded. Stated under Timestamps. |
-| Relation to duplicate handling. | None. |
+- **Lookup errors.** We kept HTTP 400 to match Console’s API. We ruled out 401 because the UI could treat it as an expired session. A machine-readable `code` is a follow-up that will keep the existing `error` and `message` fields.
+- **Registration.** [Backward Compatibility](#backward-compatibility) explains what changed when a POST omits the GUID. **Add anyway** is available for eligible lookup failures.
+- **GUIDs and duplicates.** Console compares GUIDs in lowercase. Byte order matched on one AMT 15 device. All three databases enforce GUID uniqueness, and `rpc-go` updates the existing record after a 409. Console does not verify client-supplied GUIDs.
+- **Restore.** Soft delete is off by default. When enabled, re-adding the same GUID returns 201 and keeps the original `id` and `createdDate`. See [Soft Delete](#soft-delete) for details.
+- **Timestamps.** `lastUpdated` tracks accepted record updates, even if values don’t change. It does not track device activity or affect duplicate detection. See [Timestamps](#timestamps) for the event-by-event rules and UI display. Sorting, filtering, and indexing are not supported.
+- **Still open.** Legacy IDs and creation timestamps are not backfilled. MPS parity has not been evaluated.
 
 ---
 
