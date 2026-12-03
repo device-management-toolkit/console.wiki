@@ -4,13 +4,11 @@
 
 ## Summary
 
-This work does three things for device records in Console:
+This change separates the Console record ID from the AMT device GUID and adds server-managed timestamps for new records. Console also records whether a device uses `CIRA` or `Direct` when it can determine the connection type. For records created before the upgrade, see [Existing records after upgrade](#existing-records-after-upgrade).
 
-1. **Identity and timestamps.** Every device gets an `id`, a `createdDate` and a `lastUpdated`, all set by Console.
-2. **Connection type.** Every device records whether it connects through `CIRA` or `Direct`.
-3. **No more duplicate records.** When a device is added from the UI, Console reads the AMT UUID from the device and uses it as the GUID. A later `rpc-go` registration then finds the same record.
+When the UI adds a reachable device without a GUID, Console now reads the real AMT UUID. A later `rpc-go` registration using the same GUID can match that record instead of creating a second one. This addresses the original duplicate-registration path. It does not merge existing duplicates or guarantee that a placeholder and a verified record cannot coexist.
 
-It also adds an optional soft delete and a way to add a device that Console cannot reach yet.
+The change also adds opt-in soft delete and an explicit way to register a device before Console can verify its GUID.
 
 **Parent issue:** `device-management-toolkit/console#1382` (follow-up to `console#843`)
 
@@ -41,19 +39,34 @@ The seven `console` PRs are stacked and merge in order, #1383 first. `console#10
 
 ---
 
+## Device Identity Model
+
+| Field | What it identifies | How it is assigned and used |
+|---|---|---|
+| `id` | The Console record | Console generates it for new records. It stays the same when that record's placeholder GUID is replaced. It is not used for device lookup or duplicate detection. |
+| `guid` | The AMT device, or a temporary identifier while unverified | Console uses the caller-supplied GUID without verifying it against the device, reads the AMT UUID when no GUID is supplied, or creates a placeholder when unresolved registration is requested. Console stores and compares GUIDs in lowercase and uses them for device API lookups and duplicate detection. |
+
+A separate record ID lets Console keep the same record identity even when it replaces a placeholder GUID. If resolution restores a different, soft-deleted record, the restored record keeps **its own** ID and the placeholder is removed.
+
+---
+
 ## High-Level Flow: Adding a Device
 
 ```mermaid
 flowchart TD
-    A[POST /api/v1/devices] --> B{Does the request have a guid?}
-    B -- yes --> E
-    B -- no --> C[Console connects to the device<br/>and reads the AMT UUID]
-    C --> D{Did that work?}
-    D -- yes: the AMT UUID becomes the guid --> E{Is there already a record with this guid?}
-    D -- no --> F[400 with a short reason.<br/>Nothing is saved]
-    E -- no --> G[New record: id, createdDate,<br/>lastUpdated and connectionType are set]
-    E -- yes --> I[409 conflict.<br/>rpc-go then updates the same record]
+    A["POST /api/v1/devices"] --> B{"GUID supplied?"}
+    B -- Yes --> E{"Record with this GUID?"}
+    B -- No --> C["Read AMT UUID"]
+    C -- Succeeds --> E
+    C -- Fails --> F{"Unresolved fallback requested and allowed?"}
+    F -- No --> G["400 — nothing saved"]
+    F -- Yes --> H["Save placeholder as Unverified"]
+    E -- None --> I["201 — create record"]
+    E -- Active --> J["409 — record already exists"]
+    E -- Soft-deleted --> K["201 — restore existing record"]
 ```
+
+After a registration conflict, `rpc-go` updates the existing record. A placeholder follows the separate [GUID resolution flow](#adding-an-unreachable-device).
 
 Console reads the AMT UUID with one call to the device (`AMT_SetupAndConfigurationService.GetUuid`). It always connects directly to the hostname for this, using the AMT username and password from the request.
 
@@ -99,7 +112,7 @@ All new fields are optional. Clients that do not know them keep working.
 
 ### When Console cannot read the AMT UUID
 
-The request returns 400 and nothing is saved. The message is one short sentence. The full technical error goes to the Console log, not to the response.
+By default, the request returns 400 and nothing is saved. If the request uses `allowUnresolved=true` and qualifies for the fallback, Console saves an unverified placeholder instead. The table below lists the default error messages. Full technical errors go to the Console log. The API does not yet provide a machine-readable reason code.
 
 | What happened | Message |
 |---|---|
@@ -115,7 +128,7 @@ The request returns 400 and nothing is saved. The message is one short sentence.
 
 ## Timestamps
 
-- `lastUpdated` is the last time Console accepted an update to the device record. It changes even when the update sends the same values as before. It is not the last time the device was seen: connection status and last-seen updates do not change it.
+- `lastUpdated` records the most recent accepted update to the device record, even when a request resubmits the same values. It is not strictly a configuration-change timestamp and does not track device activity, connection status, or last-seen time. An edit with no editable field does not advance it.
 - The UI shows both values on the device General tab as "Added" and "Last Updated", in the browser's local date and time. The API returns RFC 3339 UTC.
 - Sorting and filtering on these fields is not supported.
 - They play no part in duplicate handling. That uses `guid` only.
@@ -131,7 +144,7 @@ The request returns 400 and nothing is saved. The message is one short sentence.
 | Placeholder GUID replaced by the real one | unchanged | updated |
 | Connection status or last-seen change | unchanged | unchanged |
 
-Devices that existed before this change have empty `createdDate` and `lastUpdated`. Empty means "not recorded". `lastUpdated` is filled in on the next edit.
+For records created before the upgrade, see [Existing records after upgrade](#existing-records-after-upgrade).
 
 ---
 
@@ -154,28 +167,16 @@ A device that still runs `rpc-go` sync is added again on its next sync, in both 
 
 ## Adding an Unreachable Device
 
-Sometimes Console cannot reach a device when it is added, for example because AMT is not activated yet. The user can add it anyway and Console checks it again later.
+A device can be added before Console can read its AMT UUID. The UI offers **Add anyway** after an eligible lookup failure. It retries the add with `POST /api/v1/devices?allowUnresolved=true`. Console saves a placeholder GUID and sets `deviceInfo.guidUnresolved: true`. The UI shows the device as **Unverified**.
 
-```mermaid
-flowchart TD
-    A[User adds a device in the UI] --> B[Console tries to read the AMT UUID]
-    B -- works --> C[Device saved under its AMT UUID]
-    B -- fails --> D[Dialog shows the reason<br/>and an Add anyway button]
-    D -- user cancels --> E[Nothing is saved]
-    D -- Add anyway --> F[Device saved under a placeholder guid<br/>and shown as Unverified]
-    F --> G[User opens the device]
-    G --> H[Console tries to read the AMT UUID again]
-    H -- fails --> I[400 with the reason. The UI shows it.<br/>Device stays Unverified]
-    H -- works, no other record has this UUID --> J[Device moves to its real guid.<br/>id and createdDate stay the same]
-    H -- works, a live record has this UUID --> L[409: already registered.<br/>UI asks whether to delete this entry]
-```
+When the user opens an unverified device, the UI calls `POST /api/v1/devices/resolve/{guid}` to retry the lookup. Only Console sets or clears the unresolved marker.
 
-- **API:** `POST /api/v1/devices?allowUnresolved=true` saves the device under a placeholder GUID when the lookup fails. Without the parameter nothing changes: a failed lookup returns 400.
-- **Marker:** such a device has `deviceInfo.guidUnresolved: true`. Only Console sets or clears it.
-- **Check again:** `POST /api/v1/devices/resolve/{guid}` retries the lookup. The UI calls it when an Unverified device is opened.
-- **When the check fails:** Console returns 400 with the same short reason as on add (see the table above), and the device is left as it is. The UI shows the reason and stays on the device list.
-- **Nothing is merged.** If the real GUID already has its own record, Console returns 409 and both records stay. The user decides which one to delete.
-- With soft delete on, if the real GUID belongs to a deleted record, that record is restored with these details and the placeholder is removed.
+| Result of the retry | What happens | Which record identity remains? |
+|---|---|---|
+| Console still cannot read the AMT UUID | Console returns 400 with the same short reason as on add. The device stays Unverified. The UI shows the reason and stays on the device list. | The placeholder keeps its existing `id` and `createdDate`. |
+| No other record has the real GUID | Console replaces the placeholder GUID with the real AMT UUID and clears the unresolved marker. | The same record keeps its `id` and `createdDate`. |
+| An active record has the real GUID | Console returns 409. Nothing is merged. Both records remain until the user takes action. The UI asks whether to delete the placeholder. | Both records keep their own IDs. |
+| A soft-deleted record has the real GUID and soft delete is enabled | Console restores the deleted record with the new details and removes the placeholder. | The restored record keeps **its** `id` and `createdDate`. The placeholder's identity is not carried over. |
 
 ---
 
@@ -187,17 +188,43 @@ flowchart TD
 | Delete | Yes | Unchanged by default. Soft delete is opt-in and keeps the same status codes. |
 | Older `rpc-go` | Yes | A build that does not send `connectionType` still registers and syncs. |
 | Error format | Yes | Errors keep the `{"error": "...", "message": "..."}` shape. |
-| `POST /api/v1/devices` without a `guid` | **Changed** | It used to save the device under a random GUID even when the device was offline. It now needs a reachable device and AMT credentials, or returns 400. `allowUnresolved=true` saves the device anyway. |
+| `POST /api/v1/devices` without a `guid` | **Changed** | It used to save a random GUID even when the device was offline. Console now uses the AMT UUID if the lookup succeeds and returns 400 if it fails by default. Use `allowUnresolved=true` to opt in to placeholder registration for an eligible failure. |
+
+### Existing records after upgrade
+
+| Field | New record | Record created before the upgrade | After the next eligible edit |
+|---|---|---|---|
+| `id` | Generated by Console | Not populated | Not backfilled |
+| `createdDate` | Set by Console | Not recorded | Not backfilled |
+| `lastUpdated` | Set to the creation time | Not recorded | Set to the time of the accepted update |
+| `connectionType` | Supplied or inferred when possible | Not populated | Inferred when possible or stored if supplied |
+
+An unrecorded timestamp is not a historical creation or update time. The exact JSON representation of unpopulated legacy fields is not confirmed here.
+
+---
+
+## Testing and Validation
+
+The checks documented here are limited to what has been recorded for this draft PR stack.
+
+| Scenario | What has been documented |
+|---|---|
+| AMT UUID byte order | The GUIDs matched on one AMT 15 test device. Other AMT generations are not covered by that result. |
+| Legacy records after upgrade | Checked against a Console build from these PRs on 2026-12-03. There is no backfill for `id` or `createdDate`. |
+
+Record end-to-end results for SQLite, PostgreSQL, and MongoDB as they become available. Include concurrent registration, hard and soft delete followed by re-add, each GUID-resolution outcome, and the timestamp behavior for no-op updates. Verify whether restoration and placeholder removal are atomic on each backend.
 
 ---
 
 ## Known Gaps
 
-Checked on 2026-12-03 against Console built from these PRs.
-
 | Gap | Detail |
 |---|---|
-| Devices from before this change | After the upgrade, existing devices have no `id` and no `createdDate`, and these are never filled in. `lastUpdated` and `connectionType` are filled in on the device's next edit. A backfill is not part of these PRs. |
+| No legacy backfill | Existing records do not receive an `id` or `createdDate` from this change. |
+| Client-supplied GUIDs are not verified | Console uses a supplied GUID without checking it against the device's AMT UUID. |
+| Existing duplicates are not merged | An active GUID conflict leaves both records in place. |
+| No machine-readable error code | Lookup errors have human-readable messages. The stable reason code is deferred. This page does not specify which failure types enable Add anyway in the UI. |
+| Broader AMT validation | GUID byte order was checked on one AMT 15 device. Results for other generations are not documented. |
 
 ---
 
