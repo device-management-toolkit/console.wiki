@@ -176,18 +176,6 @@ flowchart TD
 
 ---
 
-## One-liners
-
-- **Two identifiers:** `guid` is the AMT hardware UUID, which `rpc-go` and CIRA use. `id` is Console's own key for the record.
-- **GUID letter case:** Console stores and compares `guid` in lowercase. The same GUID in upper case is the same device.
-- **GUID sent by the client:** used as sent. Console does not check it against the device.
-- **Uniqueness:** `guid` is unique in the database. If a UI add and an `rpc-go` registration arrive together, the second one gets 409.
-- **CIRA devices:** registered by `rpc-go`, not added in the UI. In the UI only their tags can be edited.
-- **Direct devices:** added in the UI Add Device dialog, which sends no GUID, so Console reads the AMT UUID.
-- **All three databases:** SQLite, Postgres and MongoDB behave the same.
-
----
-
 ## Backward Compatibility
 
 | Area | Compatible | Notes |
@@ -234,7 +222,7 @@ Responses to the feedback below, from Sudhir Pola (2026-11-19).
 | GUID canonicalization: case and byte order. | Case is handled: `guid` is stored and compared in lowercase. Byte order matched on the AMT 15 test device. |
 | Insert race between a UI add and an `rpc-go` registration. | Covered by the unique constraint on `guid` in all three databases. The second insert returns 409, and `rpc-go` then updates the record. |
 | Restore on POST: status, visibility, replace or merge, who may restore. | See [Soft Delete](#soft-delete): 201; the response does not say a restore happened; details are replaced, `id` and `createdDate` kept; anyone who can add devices can restore. Soft delete is now off by default. |
-| Client-supplied GUID is never verified. | Accepted as is and stated under One-liners. |
+| Client-supplied GUID is never verified. | Accepted as is. Console uses a `guid` sent by the client as sent and does not check it against the device. |
 | Existing rows: prefer a backfill. | Not done in these PRs. Listed under Known Gaps. A backfill migration can be a follow-up. |
 
 ### Timestamps
