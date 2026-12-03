@@ -165,14 +165,15 @@ flowchart TD
     D -- Add anyway --> F[Device saved under a placeholder guid<br/>and shown as Unverified]
     F --> G[User opens the device]
     G --> H[Console tries to read the AMT UUID again]
-    H -- fails --> I[Device stays Unverified]
+    H -- fails --> I[400 with the reason. The UI shows it.<br/>Device stays Unverified]
     H -- works, no other record has this UUID --> J[Device moves to its real guid.<br/>id and createdDate stay the same]
     H -- works, a live record has this UUID --> L[409: already registered.<br/>UI asks whether to delete this entry]
 ```
 
 - **API:** `POST /api/v1/devices?allowUnresolved=true` saves the device under a placeholder GUID when the lookup fails. Without the parameter nothing changes: a failed lookup returns 400.
 - **Marker:** such a device has `deviceInfo.guidUnresolved: true`. Only Console sets or clears it.
-- **Check again:** `POST /api/v1/devices/resolve/{guid}` retries the lookup and returns the device as it is afterwards. The UI calls it when an Unverified device is opened.
+- **Check again:** `POST /api/v1/devices/resolve/{guid}` retries the lookup. The UI calls it when an Unverified device is opened.
+- **When the check fails:** Console returns 400 with the same short reason as on add (see the table above), and the device is left as it is. The UI shows the reason and stays on the device list.
 - **Nothing is merged.** If the real GUID already has its own record, Console returns 409 and both records stay. The user decides which one to delete.
 - With soft delete on, if the real GUID belongs to a deleted record, that record is restored with these details and the placeholder is removed.
 
@@ -197,7 +198,6 @@ Checked on 2026-12-03 against Console built from these PRs.
 | Gap | Detail |
 |---|---|
 | Devices from before this change | After the upgrade, existing devices have no `id` and no `createdDate`, and these are never filled in. `lastUpdated` and `connectionType` are filled in on the device's next edit. A backfill is not part of these PRs. |
-| A failed check on open is silent | When the check of an Unverified device fails, the request still returns 200 and the device stays Unverified. Neither the API nor the UI says why it failed; the reason is only in the Console log. |
 
 ---
 
