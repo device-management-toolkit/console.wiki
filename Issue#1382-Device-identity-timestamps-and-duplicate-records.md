@@ -203,19 +203,6 @@ An unrecorded timestamp is not a historical creation or update time. The exact J
 
 ---
 
-## Testing and Validation
-
-The checks documented here are limited to what has been recorded for this draft PR stack.
-
-| Scenario | What has been documented |
-|---|---|
-| AMT UUID byte order | The GUIDs matched on one AMT 15 test device. Other AMT generations are not covered by that result. |
-| Legacy records after upgrade | Checked against a Console build from these PRs on 2026-12-03. There is no backfill for `id` or `createdDate`. |
-
-Record end-to-end results for SQLite, PostgreSQL, and MongoDB as they become available. Include concurrent registration, hard and soft delete followed by re-add, each GUID-resolution outcome, and the timestamp behavior for no-op updates. Verify whether restoration and placeholder removal are atomic on each backend.
-
----
-
 ## Known Gaps
 
 | Gap | Detail |
