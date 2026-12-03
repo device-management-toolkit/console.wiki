@@ -104,7 +104,7 @@ The request returns 400 and nothing is saved. The message is one short sentence.
 | What happened | Message |
 |---|---|
 | Hostname, username or password is missing | guid was omitted, so hostname, username, and password are required to read the AMT UUID from the device |
-| The device refused the connection | `<host>` refused the connection. AMT may not be activated, or the device uses CIRA. |
+| The device refused the connection | `<host>` refused the connection. Check Use TLS, AMT activation, and whether the device uses CIRA. |
 | The device closed the connection | `<host>` closed the connection before answering. One possible cause is that the device is configured for CIRA. |
 | AMT rejected the login | `<host>` rejected the AMT username or password. |
 | The secure connection failed | The secure connection to `<host>` failed. Check Use TLS and Allow Self-Signed Certificates. |
@@ -197,7 +197,6 @@ Checked on 2026-12-03 against Console built from these PRs.
 | Gap | Detail |
 |---|---|
 | Devices from before this change | After the upgrade, existing devices have no `id` and no `createdDate`, and these are never filled in. `lastUpdated` and `connectionType` are filled in on the device's next edit. A backfill is not part of these PRs. |
-| Use TLS does not match the device | When Use TLS is on but AMT has TLS off (or the other way round), Console reports "refused the connection. AMT may not be activated, or the device uses CIRA." The message does not mention the Use TLS setting. |
 | A failed check on open is silent | When the check of an Unverified device fails, the request still returns 200 and the device stays Unverified. Neither the API nor the UI says why it failed; the reason is only in the Console log. |
 
 ---
