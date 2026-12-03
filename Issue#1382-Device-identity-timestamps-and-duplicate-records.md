@@ -200,20 +200,6 @@ flowchart TD
 
 ---
 
-## What Was Tested
-
-Tested on 2026-12-03 with an AMT 15 and an AMT 21 device, against Console, `rpc-go` and the UI built from these PRs.
-
-- `rpc-go` sync creates one record per device, and a second sync updates the same record.
-- Adding an existing GUID again returns 409, also in upper case.
-- Edits keep `id`, `createdDate` and `connectionType`.
-- With soft delete on: a deleted device returns 404 everywhere, and adding it again restores it with the same `id`.
-- Add anyway, the Unverified badge and the check on open work in the UI.
-- A device added while AMT was deactivated and then activated with `rpc-go` ends up with two records. Opening the first one returns 409 and the UI offers to delete it.
-- The AMT UUID that Console reads matched the UUID that `rpc-go` reports on the AMT 15 device.
-
----
-
 ## Known Gaps
 
 | Gap | Detail |
@@ -245,7 +231,7 @@ Responses to the feedback below, from Sudhir Pola (2026-11-19).
 
 | Feedback | Response |
 |---|---|
-| GUID canonicalization: case and byte order. | Case is handled: `guid` is stored and compared in lowercase. Byte order matched on the AMT 15 test device; see [What Was Tested](#what-was-tested). |
+| GUID canonicalization: case and byte order. | Case is handled: `guid` is stored and compared in lowercase. Byte order matched on the AMT 15 test device. |
 | Insert race between a UI add and an `rpc-go` registration. | Covered by the unique constraint on `guid` in all three databases. The second insert returns 409, and `rpc-go` then updates the record. |
 | Restore on POST: status, visibility, replace or merge, who may restore. | See [Soft Delete](#soft-delete): 201; the response does not say a restore happened; details are replaced, `id` and `createdDate` kept; anyone who can add devices can restore. Soft delete is now off by default. |
 | Client-supplied GUID is never verified. | Accepted as is and stated under One-liners. |
