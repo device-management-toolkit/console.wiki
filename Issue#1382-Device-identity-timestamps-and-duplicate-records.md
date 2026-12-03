@@ -148,6 +148,8 @@ Soft delete is **off by default**. Turn it on with `app.soft_delete_devices: tru
 
 With soft delete on, a restore returns 201, the same as a new add. The response does not say that a restore happened. Anyone who can add devices can restore one.
 
+A device that still runs `rpc-go` sync is added again on its next sync, in both modes. With soft delete off it comes back as a new record. With soft delete on it comes back as the same record, with its `id` and `createdDate`.
+
 ---
 
 ## Adding an Unreachable Device
@@ -190,16 +192,16 @@ flowchart TD
 
 ## Known Gaps
 
+Checked on 2026-12-03 against Console built from these PRs.
+
 | Gap | Detail |
 |---|---|
-| Devices from before this change | `id` and `createdDate` stay empty on existing devices. `lastUpdated` and `connectionType` are filled in on the next edit. A backfill is not part of these PRs. |
+| Devices from before this change | After the upgrade, existing devices have no `id` and no `createdDate`, and these are never filled in. `lastUpdated` and `connectionType` are filled in on the device's next edit. A backfill is not part of these PRs. |
 | `lastUpdated` on sync | Every `rpc-go` sync updates `lastUpdated`, even when nothing changed. |
-| Sync after a soft delete | With soft delete on, the next `rpc-go` sync restores a deleted device. |
-| Use TLS does not match the device | Console reports "refused the connection". The message does not mention the Use TLS setting. |
-| A failed check on open is silent | When the check of an Unverified device fails, the device just stays Unverified. The UI does not say why. |
-| Not yet tested on a device | A check that succeeds and moves the record to its real GUID, and a first add from the UI that reads the AMT UUID successfully. |
+| Use TLS does not match the device | When Use TLS is on but AMT has TLS off (or the other way round), Console reports "refused the connection. AMT may not be activated, or the device uses CIRA." The message does not mention the Use TLS setting. |
+| A failed check on open is silent | When the check of an Unverified device fails, the request still returns 200 and the device stays Unverified. Neither the API nor the UI says why it failed; the reason is only in the Console log. |
 | Machine-readable error code | Not part of these PRs. See the response below. |
-| `rpc-go` and Use TLS on older AMT | After an ACM activation `rpc-go` marks the device as Use TLS in Console. That is right from AMT 18 on, but wrong on older AMT when the profile has TLS off. This is existing `rpc-go` behaviour and needs its own fix. |
+| `rpc-go` and Use TLS on AMT older than 18 | A device that `rpc-go` registers or activates in admin control mode ends up marked Use TLS in Console, even when AMT has TLS off. From AMT 18 on that is correct. On older AMT, Console then calls the TLS port and is refused until someone turns Use TLS off on the device record. This is existing `rpc-go` behaviour and needs its own fix. |
 
 ---
 
