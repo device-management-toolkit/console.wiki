@@ -80,7 +80,7 @@ All new fields are optional. Clients that do not know them keep working.
 |---|---|---|
 | `id` | Server | Created when the device is added. Never changes. A value sent by a client is ignored. |
 | `createdDate` | Server | Set when the device is added. Never changes. |
-| `lastUpdated` | Server | Set when the device is added and on every edit. See [Timestamps](#timestamps). |
+| `lastUpdated` | Server | Set when the device is added and on every accepted update. See [Timestamps](#timestamps). |
 | `connectionType` | Server or client | `CIRA` or `Direct`. See the rules below. |
 | `productType` | Client | Optional. Stored as sent. |
 
@@ -115,7 +115,7 @@ The request returns 400 and nothing is saved. The message is one short sentence.
 
 ## Timestamps
 
-- `lastUpdated` is the last edit of the device record. It is not the last time the device was seen. Connection status and last-seen updates do not change it.
+- `lastUpdated` is the last time Console accepted an update to the device record. It changes even when the update sends the same values as before. It is not the last time the device was seen: connection status and last-seen updates do not change it.
 - The UI shows both values on the device General tab as "Added" and "Last Updated", in the browser's local date and time. The API returns RFC 3339 UTC.
 - Sorting and filtering on these fields is not supported.
 - They play no part in duplicate handling. That uses `guid` only.
@@ -123,7 +123,7 @@ The request returns 400 and nothing is saved. The message is one short sentence.
 | Event | `createdDate` | `lastUpdated` |
 |---|---|---|
 | Device added | set | set to the same value |
-| Edit, including tags only | unchanged | updated |
+| Edit, including tags only or with the same values as before | unchanged | updated |
 | Edit that names no editable field | unchanged | unchanged |
 | `rpc-go` sync, even when nothing changed | unchanged | updated |
 | Soft delete | unchanged | unchanged |
