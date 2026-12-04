@@ -357,26 +357,26 @@ implementation:
 
 ## Revision log
 
-* 2026-10-12: Initial ADR.
-* 2026-10-21: Added `AUTH_SECRET_BACKEND`, confirmed legacy migration, and
-  the Phase 2 bootstrap service design.
-* 2026-10-26: Dropped `console -clean`; manual keyring deletion is the
-  recovery path.
-* 2026-10-27: Accepted Ganesh's 10/26 proposal: `config` is the v1.x
-  default, keyring mode is isolated, and the legacy migration (Decision 5) was
-  removed. Decision numbering is unchanged; the old "Legacy plaintext
-  migration" decision is replaced by "Keyring mode is isolated".
-* 2026-11-13: Added a complete local setup URI printed to the CLI, carrying a
-  short-lived token in its fragment and used when opening the local browser.
-  The UI submits the token with the new credentials. Success
-  returns the user to sign-in, logged out; failure shows an error.
-  Loopback-only exposure remains required.
-* 2026-11-13: Adopted standard padded Base64 for the stored salt and hash
-  fields in response to Divneil's review feedback.
-* 2026-11-13: Required a fresh `crypto/rand` salt for every new password hash,
-  with no reuse and explicit failure on random-generation errors.
-* 2026-11-13: Required server-side revocation of existing standalone JWTs on
-  authenticated password changes.
+### Revision Log
+
+- **2026-07-06:** Started secure-storage study to remove plaintext credentials from `config.yml`.
+- **2026-07-09:** Groomed Q3 requirements; discussed moving credentials to secure OS stores.
+- **2026-07-20:** SDLe/SAFE review recommended OS keyrings over configuration files.
+- **2026-07-24:** Drafted ADR proposal for Issue #1067 (bootstrap, hashing, migrations).
+- **2026-07-27:** Published initial ADR to the DMT team for review.
+- **2026-07-29 / 2026-07-30:** First review; requested OS-specific details, hashing, and recovery paths.
+- **2026-07-31:** Updated ADR with OAuth2 precedence and Phase 2 UI setup proposal.
+- **2026-08:** Ran keyring POCs and evaluated independent hashing vs. keyring controls.
+- **2026-09-01:** Chose OS keystore with hashing; reserved credential changes for UI flows.
+- **2026-09-17 / 2026-09-18:** Refined first-run workflows; mapped ADR to Issue #1067 criteria.
+- **2026-09-30:** Confirmed admin password must be hashed; scheduled algorithm validation.
+- **2026-10-06:** Replaced `bcrypt` with `PBKDF2-HMAC-SHA256` per security feedback.
+- **2026-10-12:** Reorganized ADR into a decision-oriented format.
+- **2026-10-14 / 2026-10-15:** Addressed Docker compatibility, recovery, and headless bootstrap.
+- **2026-10-21:** Added `AUTH_SECRET_BACKEND` and Phase 2 bootstrap-service design.
+- **2026-10-26:** Removed `console -clean`; manual keyring deletion set as the recovery path.
+- **2026-10-27:** **Decision:** `config` remains v1.x default; `keyring` is opt-in with no auto-migration.
+- **2026-11:** Completed Phase 1 (CLI bootstrap/keyring); continued Phase 2 UI design.
 
 ## Review feedback resolution
 
