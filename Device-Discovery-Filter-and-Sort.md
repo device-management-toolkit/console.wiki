@@ -146,3 +146,19 @@ This runs once when `deviceInfo` is written and the result is stored in the
 * Tag selection is sent to the API with the active tab filter.
 * The API currently applies only one filter; tag and tab filters do not combine.
 * The active tab is the selected Managed or Discovered tab. You can select multiple tags; they’re sent together and match any selected tag by default. Currently, when tags are selected, the API ignores the active tab filter.
+
+## Revision Log
+
+June 15 2026: Console issue #1077 was created for device filtering and sorting. Work was paused until discovery was completed. Initial analysis was captured in the wiki shortly after.
+Late November–early December: After discovery was completed, the team returned to #1077. The requirements were revised through discussions led by Sudhir, incorporating Ganesh’s input; Sudhir was coordinating with Ganesh and Mike. The wiki history records the documentation changes.
+November 26–December 2 2026: Sinchana worked on the implementations:
+Console PR #1435: initial Go-based filtering approach, later closed. 
+Console draft PR #1437: database-side approach using denormalized fields.
+Sample Web UI draft PR #3722: UI prototype. A demo video was also shared for feedback.
+December 3: Sudhir created spike #1451 to assess whether denormalization is needed, particularly for MongoDB. Its outcome is a prerequisite for deciding how to proceed with #1437. Further Sample UI work was paused; the prototype is for UI/UX feedback, with Mike to provide input.
+December 4: After Sinchana requested review of the drafts, spike, issue and demo, Ganesh shared a proposal under discussion, pending consensus:
+Keep a client-side search for the current page; Mike will share a draft/sample.
+Add fleet-wide backend $filter and $orderby without denormalized fields: evaluate Go filtering or json_extract for SQLite, and JSON queries for Postgres. Continue Mongo analysis separately and avoid breaking Mongo changes unless customers request them.
+Add UI controls backed by the fleet-wide API, with accurate counts and a clear distinction from current-page search.
+December 4: Sinchana started spike analysis
+Current status: The direction is still being discussed. No final decision has been made on denormalization, Mongo support or the UI design.
