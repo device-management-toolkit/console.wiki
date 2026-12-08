@@ -1,8 +1,24 @@
 # ADR: Adopt an already-activated Discovered device
 
-- **Status:** Proposed (updated after PR review, 20-Nov-2026: adopt now uses the existing edit device dialog and `PATCH /api/v1/devices`; the dedicated manage endpoint and the credential check were dropped)
-- **Tracking:** item 4 & 5 of https://github.com/device-management-toolkit/console/issues/1299
-- **PRs:** device-management-toolkit/console (Resolves #1378), device-management-toolkit/sample-web-ui#3702
+- **Status:** Accepted, implemented in console v1.50.0 and sample-web-ui v4.5.0 / v4.5.1 (see [Revision log](#revision-log))
+- **Tracking:** item 4 & 5 of https://github.com/device-management-toolkit/console/issues/1299, story https://github.com/device-management-toolkit/console/issues/1378
+- **PRs:**
+  - https://github.com/device-management-toolkit/console/pull/1405 (Console: filters, flag clear on PATCH, `management` field, migrations). Merged 20-Nov-2026, released in v1.50.0
+  - https://github.com/device-management-toolkit/sample-web-ui/pull/3702 (UI: Adopt action through the edit device dialog). Merged 19-Nov-2026, released in v4.5.0
+  - https://github.com/device-management-toolkit/sample-web-ui/pull/3712 (UI follow-up: hide Edit on Discovered rows, rename translation keys). Merged 20-Nov-2026, released in v4.5.1
+
+## Revision log
+
+| Rev | Date | Change | Trigger |
+|---|---|---|---|
+| 1 | 03-Nov-2026 | Initial ADR. **Manage** button on the discovered device side pane and Discovered row actions. Eligible = activated **and** ISM/vPro, evaluated in the UI and re-checked by the backend. A dedicated dialog asks for the AMT username and password; the backend **validates the credentials by connecting to the device** before moving it to Managed. On failure the dialog stays open. Wireframes 4.1 to 4.5 added. | Items 4 and 5 of console#1299 |
+| 2 | 04-Nov-2026 | Review feedback: a device added through `rpc-go activate --url` (profile activation) goes straight to **Managed**, never Discovered. | ADR review |
+| 3 | 13-Nov-2026 | PRs console#1405 and sample-web-ui#3702 shared for review. Added the rpc-go placement table (cases 1 to 10) and notes on duplicates and failed `activate --url`. | ADR review |
+| 4 | 18-Nov-2026 | **UI and API changes from the first PR review round:** <br>- Endpoint renamed `/adopt` to `POST /api/v1/devices/{guid}/manage`, response field `adoption` to `management`, so UI, API and docs use one word. <br>- Eligibility moved to Console, computed on read as `management: { eligible, reason }`, never stored. <br>- UI change: only `unsupported` disables the button; `notActivated` and `unknown` keep it **enabled with a soft hint**, because the credential check on submit is authoritative. <br>- Dialog username defaults to `admin`, and shows a specific inline error per failure (403 rejected credentials, 504 unreachable, 502 TLS, 422 not AMT, 409 already managed). 403 instead of 401 so the UI does not log the user out. <br>- Q-A row 1 resolved: a device added from the UI is Managed (confirmed by Ganesh). <br>- Review Feedback section added. | Review on console#1405 and sample-web-ui#3702 |
+| 5 | 20-Nov-2026 | **Credential (password) validation removed:** <br>- Dropped `POST /api/v1/devices/{guid}/manage`, the credential check, the dedicated Adopt dialog, its error mapping, and the POST upsert onto a discovered GUID. <br>- Adopt now opens the **existing edit device dialog** and sends `PATCH /api/v1/devices`; saving a non-empty password clears the `discovered` flag (write-once). A wrong password still moves the device; the user fixes it with Edit. <br>- With no check on submit, `notActivated` and `unknown` are **disabled again** (rev 4 soft hints reverted). <br>- UI text renamed **Manage to Adopt** (button, tooltip, success message). <br>- On success the UI selects the Managed tab instead of navigating to `?tab=managed`. <br>- One-time migration keeps existing ACM/CCM discovered rows in Managed: SQL `20261119000000_migrate_discovered_activated_to_managed`, plus a matching Mongo update (added after Sudhir flagged the Mongo upgrade gap). <br>- Wireframes marked as indicative, 4.4 marked superseded. | Review by Mike (19-Nov-2026): "we don't need the new endpoint". Test failures by Sudhir on build `dev-0dd8475b`: Not Activated device returned 504, concurrent adopts returned 403 for correct credentials |
+| 6 | 19/20-Nov-2026 | **Code merged:** sample-web-ui#3702 on 19-Nov-2026 (v4.5.0); console#1405 on 20-Nov-2026 (v1.50.0); follow-up sample-web-ui#3712 on 20-Nov-2026 (v4.5.1). | PRs approved by Mike and Sudhir |
+
+Open follow-ups: credential check on adopt ("we'll look at separately", Mike, PR review); failed `activate --url` leaving a Managed record with a wrong password (Failure 4 in the console#1405 review).
 
 ---
 
@@ -54,8 +70,8 @@ It reuses the existing edit device path: the edit device dialog and
 `PATCH /api/v1/devices` with `username`/`password` (`editDevice()` in the service).
 
 > **Naming:** the action is called **Adopt** in the UI (button, tooltip and success
-> message). The translation keys keep "manage" (`devices.manage.*`), and the API field is
-> `management`. The **Managed** tab and the "Discovered, not managed" pill keep their
+> message) and in the translation keys (`devices.adopt.*`, renamed from `devices.manage.*`
+> in sample-web-ui#3712). The API field is `management`. The **Managed** tab and the "Discovered, not managed" pill keep their
 > names, because they describe the state a device is in, not the action. The wireframes
 > below were drawn before the rename and still say "Manage".
 
@@ -96,6 +112,8 @@ It reuses the existing edit device path: the edit device dialog and
 1. Add an **Adopt** button to the read-only discovered device side pane, next to the
    "Discovered, not managed" status pill, and to the Discovered tab row actions.
 2. Show Adopt only in the console build, and only on devices in the Discovered state.
+   The Edit row action is hidden on the Discovered tab, so the eligibility check cannot be
+   bypassed (sample-web-ui#3712).
 3. **Eligibility is computed by Console on read** and returned as `management`
    (`{ eligible, reason }`) on discovered devices only. It is never stored, and the UI
    only displays it. A device is eligible only if its firmware SKU has the ISM or vPro
