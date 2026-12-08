@@ -161,3 +161,49 @@ Add a new top-level `discovery` verb to the existing `rpc` binary. When invoked 
 - [discovery-detailed-analysis.md](./discovery-detailed-analysis) — full gap analysis, entity structure, API change details, and agent distribution design
 - [rpc-go internal/device/api.go](https://github.com/device-management-toolkit/rpc-go/blob/main/internal/device/api.go) — `DevicePayload` struct
 - [rpc-go internal/rps/message.go](https://github.com/device-management-toolkit/rpc-go/blob/main/internal/rps/message.go) — `MessagePayload` struct
+
+## Revision log
+
+### ADR revisions
+
+| Rev | Date | Change | Trigger |
+|---|---|---|---|
+| 1 | 27-Apr-2026 | Initial ADR and detailed analysis for discovery, covering sample-web-ui#1265, console#858 and rpc-go#1246. | console#858 |
+| 2 | 04-May-2026 | References updated; agent download clarified to come from the GitHub release. | ADR review comments |
+| 3 | 15-May-2026 | **Storage and agent decisions revised:** <br>- The separate `discoveryInfo` column dropped; all new fields stored as flat keys in the existing `deviceInfo` JSON (kept as Alternative 1). <br>- Discovery built into `rpc amtinfo --sync` with the OS scheduler for cadence, instead of a new binary or a long-running daemon (kept as Alternatives 2 and 3). | ADR review comments |
+| 4 | 18-May-2026 | Number of API changes corrected. | ADR review comments |
+| 5 | 19-May-2026 | Alternative 4 (dedicated `rpc discovery` command) added. ADR linked on console#858 and sample-web-ui#1265 as the solution to implement. | ADR review comments |
+
+### Implementation timeline
+
+| Date | PR | Change | Release |
+|---|---|---|---|
+| 01-Jun-2026 | console#905 | Store `lmsInstalled` in the `deviceInfo` JSON column | console v1.29.0 |
+| 12-Jun-2026 | console#1021 | Accept the expanded `deviceInfo` fields in `POST`/`GET /api/v1/devices` | console v1.33.0 |
+| 12-Jun-2026 | console#1053 | Add the `discovered` flag to the `deviceInfo` payload | console v1.34.0 |
+| 20-Jul-2026 | console#1136 | Discovery timestamps in `deviceInfo` | console v1.38.0 |
+| 11-Sep-2026 | console#1209, console#1233 | `GET /api/v1/devices/export` (JSON only, see [ADR-devices-export-api](ADR-devices-export-api)) | console v1.41.0 |
+| 25-Sep-2026 | console#1211 | Denormalize `currentMode` and `discovered` into device columns | console v1.44.0 |
+| 25-Sep-2026 | console#1214 | Activated/discovered stats and device filters | console v1.45.0 |
+| 25-Sep-2026 | sample-web-ui#3417 | Devices page: Discovered and Managed tabs with counts, Product Type column | sample-web-ui v3.68.0 |
+| 16-Oct-2026 | console#1306 | `isElevated` and `heciAvailable` in `deviceInfo` | console v1.46.0 |
+
+Feedback from testing the full flow is tracked in console#1299 (sample-web-ui#1265 closed on 22-Oct-2026).
+
+### Web UI timeline (sample-web-ui#3417)
+
+The web UI was the longest item: the PR was open from **07-Jul-2026 to 25-Sep-2026 (about 11 weeks)**.
+
+| Date | Event |
+|---|---|
+| 07-Jul-2026 | PR raised: All / Activated / Discovered tabs with counts, Product Type column derived from the `fwSku` bitmask. |
+| 13-Jul-2026 | Tracking issue sample-web-ui#3432 created under sample-web-ui#1265. |
+| 14-Jul and 20-Jul-2026 | First automated review rounds addressed. |
+| 24-Jul-2026 | Functional review asked for a Type column (Activated / Discovered) and ACM/CCM tags. Scope kept to tabs and Product Type, because the keywords were still under discussion and the ACM/CCM tag needs the API to provide the control mode. |
+| 02-Sep to 08-Sep-2026 | PR updated with reworked commits. |
+| 11-Sep-2026 | **Requirement changed after discussion:** All tab removed; only **Discovered** and **Managed** tabs; a device without `deviceInfo` falls under Managed, and only devices registered through `rpc amtinfo --sync` fall under Discovered. |
+| 21-Sep-2026 | Further automated review comments (stale tab responses, paginator count, stats overwriting the total) addressed; unit tests moved from Jasmine to Vitest syntax. |
+| 24-Sep-2026 | Approved after functional testing on vPro, ISM and non-vPro devices. |
+| 25-Sep-2026 | Merged together with the console APIs it depends on (console#1211, console#1214); released in sample-web-ui v3.68.0. |
+
+Main reasons for the duration: the tab definitions changed during review, the UI depended on console APIs (filters, stats, denormalized columns) that merged on the same day, and several review rounds.

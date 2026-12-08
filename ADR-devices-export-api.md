@@ -4,7 +4,11 @@
 
 **Parent:** [Console Discovery Dashboard & Device Data Export #1093](https://github.com/device-management-toolkit/console/issues/1093)
 
-**Status:** Proposed
+**Status:** Accepted, implemented in console v1.41.0 (see [Revision log](#revision-log))
+
+**PRs:**
+- https://github.com/device-management-toolkit/console/pull/1209 (`GET /api/v1/devices/export` endpoint). Merged 11-Sep-2026, released in v1.41.0
+- https://github.com/device-management-toolkit/console/pull/1233 (map additional device export fields). Merged 11-Sep-2026, released in v1.41.0
 
 ---
 
@@ -584,3 +588,14 @@ The plan is to log each export call to the same structured logger Console alread
 Failed attempts like auth failures, over-limit rejections, timeouts etc. are also logged with an `outcome` field so they are easy to distinguish. None of this ends up in the HTTP response; it stays server-side only.
 
 ---
+
+## Revision log
+
+| Rev | Date | Change | Trigger |
+|---|---|---|---|
+| 1 | 07-Jul-2026 | Initial ADR for `GET /api/v1/devices/export`: flat model (current DB shape), JSON and CSV output, pagination parameters, and a full 4-device response example. | console#1076 |
+| 2 | 20-Jul-2026 | Added a nested structure proposal with discovery and sync fields. | ADR review |
+| 3 | 22-Jul-2026 | **Option C (platform split):** <br>- Added a `platform` level to `deviceInfo`; CPU and adapter details moved from `os` to `platform`; mermaid diagram updated. <br>- Pagination parameters removed. <br>- CSV content removed, JSON only (confirmed on console#1076, 27-Jul-2026: CSV not in scope for this release). <br>- Content re-arranged; JSON schema removed until the response is final. <br>- Options renamed to A (Legacy Flat), B (Nested, Initial Draft) and C (Refined Nested with Platform Split, **Chosen**); Option C examples and `metadata` refined. | ADR review |
+| 4 | 28-Jul-2026 | Open questions 5 to 9 added with responses: <br>- Dedicated `DeviceExportDto` with an explicit allowlist (no `mpsPassword` / `mebxPassword`). <br>- `tenantId` restored; export is tenant-scoped. <br>- Same schema across SQL and MongoDB, shaped once in the export handler (`flatToNested`). <br>- No pagination: hard record cap, request timeout, count header, `503` instead of a partial export. <br>- Server-side audit log per export call. | ADR review comments |
+| 5 | 10-Aug-2026 | Added the field gap analysis: Option C fields not yet sent by `rpc amtinfo --sync`. | Comparison with the live `GET /api/v1/devices` payload |
+| 6 | 11-Sep-2026 | **Code merged:** console#1209 (endpoint, flat-to-nested mapping, `X-Total-Count` header, audit log, fields with no writer rendered `null`) and console#1233 (additional export fields). Released in v1.41.0. Filtering is not implemented in this release. | PRs approved |
