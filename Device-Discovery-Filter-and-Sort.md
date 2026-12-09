@@ -161,4 +161,6 @@ Keep a client-side search for the current page; Mike will share a draft/sample.
 Add fleet-wide backend $filter and $orderby without denormalized fields: evaluate Go filtering or json_extract for SQLite, and JSON queries for Postgres. Continue Mongo analysis separately and avoid breaking Mongo changes unless customers request them.
 Add UI controls backed by the fleet-wide API, with accurate counts and a clear distinction from current-page search.
 * December 4 2026: Sinchana started spike analysis
+* December 8 2026: Mike created https://github.com/device-management-toolkit/sample-web-ui/tree/feat/device-filter-highlight from a feature standpoint -- this is all we were thinking for a device filter. client side first, leverages the existing device filter that we intended to extend, we can later add api side, but this should handle look and feel. Feel free to take and run with it. It doesn't include sort, that would be a separate PR. to be clear , zero console changes required for this part.
 * Current status: The direction is still being discussed. No final decision has been made on denormalization, Mongo support or the UI design.
+
