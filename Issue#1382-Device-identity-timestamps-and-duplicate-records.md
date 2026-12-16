@@ -130,7 +130,6 @@ Console clears cached connections on delete/restore. A device still running `rpc
 - A soft-deleted record reserves its GUID across tenants. There is no permanent removal option while soft delete is enabled; this is a follow-up before enabling it by default.
 - Routing still uses MPS username. Logging mismatches and routing by connection type are follow-up work.
 - Machine-readable AMT lookup failure codes are deferred; **Add anyway** is offered for any failed direct-device lookup, not just network failures.
-- Validation was documented on one AMT 15 and one AMT 11 device. Results for other AMT generations are not documented; MPS parity has not been evaluated.
 
 ## Implementation References
 
