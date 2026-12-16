@@ -23,14 +23,24 @@ Now both registration paths use the same AMT GUID when the device is reachable, 
 
 ## High-Level Flow: Adding a Device
 
-1. If a GUID is supplied, Console uses it. Otherwise, Console tries to read the AMT UUID directly from the device using its hostname and AMT credentials (up to 15 seconds).
-2. If the GUID is available:
-   - No matching record: create the device (201).
-   - Active record exists: return 409. The UI offers **Move to Managed** if the device is in Discovered; `rpc-go` updates the existing record.
-   - Soft-deleted record exists: restore it (201) when soft delete is enabled.
-3. If the UUID lookup fails, return 400 with a reason. For a direct device, the user can choose **Add anyway** to save an unverified record.
+```mermaid
+%%{init: {"themeVariables": {"fontSize": "12px"}, "flowchart": {"nodeSpacing": 20, "rankSpacing": 22, "padding": 8}}}%%
+flowchart LR
+    A[Add device] --> B{GUID supplied?}
+    B -- Yes --> E{Existing GUID?}
+    B -- No --> C[Read AMT UUID]
+    C -- Success --> E
+    C -- Failure --> F{Direct + Add anyway?}
+    F -- Yes --> H[201: Save Unverified]
+    F -- No --> G[400: Not saved]
+    E -- None --> I[201: Create]
+    E -- Active --> J[409: Conflict]
+    E -- Soft-deleted --> K[201: Restore]
+```
 
-The AMT lookup uses `AMT_SetupAndConfigurationService.GetUuid`. GUID uniqueness is enforced in SQLite, Postgres and MongoDB.
+Console reads the AMT UUID directly using the hostname and AMT credentials (`AMT_SetupAndConfigurationService.GetUuid`, up to 15 seconds). GUID uniqueness is enforced in SQLite, Postgres and MongoDB.
+
+On an active-record conflict, the UI offers **Move to Managed** if the existing device is in Discovered; `rpc-go` updates the existing record. Restore applies when soft delete is enabled.
 
 ## What the API Returns
 
